@@ -26,13 +26,16 @@ local function wrap(text, x, y, w, lh)
 	return y
 end
 
+-- (06/12/2026) textes bilingues : TR(fr, en) vient de Stage-subs.lua (langue de Windows)
 local POINTS = {
-	{ "Le Player, c'est votre instrument",
-	  "Un projet REAPER avec une seule piste : celle de votre clavier. C'est sur lui que vous jouez, en répétition comme en concert." },
-	{ "Vos sons y deviennent des presets",
-	  "Chaque réglage de votre instrument s'enregistre en preset, que vous rappelez d'un toucher. Vous les rangez en setlists pour vos concerts." },
-	{ "Vos morceaux à côté",
-	  "CC les retrouve et vous les fait écouter pendant que vous jouez." },
+	{ TR("Le Player, c'est votre instrument", "The Player is your instrument"),
+	  TR("Un projet REAPER avec une seule piste : celle de votre clavier. C'est sur lui que vous jouez, en répétition comme en concert.",
+	     "A REAPER project with a single track: your keyboard's. This is what you play, in rehearsal as on stage.") },
+	{ TR("Vos sons y deviennent des presets", "Your sounds become presets"),
+	  TR("Chaque réglage de votre instrument s'enregistre en preset, que vous rappelez d'un toucher. Vous les rangez en setlists pour vos concerts.",
+	     "Each setting of your instrument is saved as a preset you recall with one touch. You arrange them in setlists for your gigs.") },
+	{ TR("Vos morceaux à côté", "Your songs alongside"),
+	  TR("CC les retrouve et vous les fait écouter pendant que vous jouez.", "CC finds them and plays them back while you play.") },
 }
 
 local function playerPath()
@@ -51,18 +54,19 @@ local function createPlayer()
 		reaper.Main_openProject("noprompt:" .. path)
 	else
 		if not reaper.Main_SaveProjectEx then
-			return false, "Cette version de REAPER est trop ancienne pour créer le Player (REAPER 6.x ou plus récent nécessaire)."
+			return false, TR("Cette version de REAPER est trop ancienne pour créer le Player (REAPER 6.x ou plus récent nécessaire).",
+				"This REAPER version is too old to create the Player (REAPER 6.x or newer required).")
 		end
 		reaper.Undo_BeginBlock()
 		reaper.InsertTrackAtIndex(0, true)
 		local tr = reaper.GetTrack(0, 0)
-		reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", "Clavier", true)
+		reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", TR("Clavier", "Keyboard"), true)
 		reaper.TrackFX_AddByName(tr, "ReaSynth", false, -1)
 		reaper.SetMediaTrackInfo_Value(tr, "I_RECINPUT", 4096 + (63 << 5)) -- MIDI : tous les claviers, tous les canaux
 		reaper.SetMediaTrackInfo_Value(tr, "I_RECMODE", 2) -- enregistrement : aucun (on joue, on n'enregistre pas)
 		reaper.SetMediaTrackInfo_Value(tr, "I_RECMON", 1) -- écoute de l'entrée
 		reaper.SetMediaTrackInfo_Value(tr, "I_RECARM", 1) -- armée : le clavier joue tout de suite
-		reaper.Undo_EndBlock("Création du Player", -1)
+		reaper.Undo_EndBlock(TR("Création du Player", "Create Player"), -1)
 		reaper.Main_SaveProjectEx(0, path, 0)
 		-- Main_SaveProjectEx enregistre une copie : le projet affiché resterait « non enregistré » et CC rouvrirait
 		-- le Player dans un 2e onglet. On rouvre donc Player.rpp à la place, dans ce même onglet.
@@ -81,8 +85,8 @@ local function draw()
 	col(C.blue) fillRound(x, y, 44, 44, 10)
 	col(C.white) font(22, true) local s = "CC" local sw, sh = gfx.measurestr(s)
 	gfx.x, gfx.y = x + (44 - sw) / 2, y + (44 - sh) / 2 gfx.drawstr(s)
-	font(19, true) col(C.text) gfx.x, gfx.y = x + 58, y + 2 gfx.drawstr("Bienvenue dans CC")
-	font(14) col(C.sub) gfx.x, gfx.y = x + 58, y + 26 gfx.drawstr("Pour commencer, CC a besoin de votre Player")
+	font(19, true) col(C.text) gfx.x, gfx.y = x + 58, y + 2 gfx.drawstr(TR("Bienvenue dans CC", "Welcome to CC"))
+	font(14) col(C.sub) gfx.x, gfx.y = x + 58, y + 26 gfx.drawstr(TR("Pour commencer, CC a besoin de votre Player", "To get started, CC needs your Player"))
 	y = y + 66
 	-- les trois points
 	for i, p in ipairs(POINTS) do
@@ -100,7 +104,7 @@ local function draw()
 	local bx, by, bw, bh = x, gfx.h - 22 - 56, w, 56
 	local hot = gfx.mouse_x >= bx and gfx.mouse_x < bx + bw and gfx.mouse_y >= by and gfx.mouse_y < by + bh
 	col(C.blue, hot and .88 or 1) fillRound(bx, by, bw, bh, 10)
-	col(C.white) font(17, true) local label = "+  Créer mon Player" local lw, lh = gfx.measurestr(label)
+	col(C.white) font(17, true) local label = TR("+  Créer mon Player", "+  Create my Player") local lw, lh = gfx.measurestr(label)
 	gfx.x, gfx.y = bx + (bw - lw) / 2, by + (bh - lh) / 2 gfx.drawstr(label)
 	if not doneAt and hot and (gfx.mouse_cap & 1) == 0 and (mouseWas & 1) == 1 then
 		local ok, msg = createPlayer()
@@ -110,7 +114,7 @@ local function draw()
 	if doneAt then
 		col(C.bg) gfx.rect(bx, by, bw, bh, 1)
 		col(C.tint) fillRound(bx, by, bw, bh, 10)
-		col(C.blue) font(17, true) local t = "Player créé  ·  CC s'ouvre…" local tw, th = gfx.measurestr(t)
+		col(C.blue) font(17, true) local t = TR("Player créé  ·  Premiers pas…", "Player created  ·  First steps…") local tw, th = gfx.measurestr(t)
 		gfx.x, gfx.y = bx + (bw - tw) / 2, by + (bh - th) / 2 gfx.drawstr(t)
 		if reaper.time_precise() - doneAt > 1.8 then done = true end
 	end
@@ -124,16 +128,26 @@ local function loop()
 	gfx.update()
 	if done then
 		gfx.quit()
-		if StageAccueil and StageAccueil.onCreated then StageAccueil.onCreated() end
-		-- CC installe ses outils sur le Player (vu-mètre du Master…) : le Player est enregistré ensuite,
-		-- pour qu'aucune question « enregistrer ? » n'apparaisse en quittant
-		local t0 = reaper.time_precise()
-		local function saveLater()
-			if reaper.time_precise() - t0 < 3 then reaper.defer(saveLater) return end
-			local _, fn = reaper.EnumProjects(-1)
-			if (fn or ""):lower():match("player%.rpp$") then reaper.Main_SaveProject(0, false) end
+		local function openCC()
+			if StageAccueil and StageAccueil.onCreated then StageAccueil.onCreated() end
+			-- CC installe ses outils sur le Player (vu-mètre du Master…) : le Player est enregistré ensuite,
+			-- pour qu'aucune question « enregistrer ? » n'apparaisse en quittant
+			local t0 = reaper.time_precise()
+			local function saveLater()
+				if reaper.time_precise() - t0 < 3 then reaper.defer(saveLater) return end
+				local _, fn = reaper.EnumProjects(-1)
+				if (fn or ""):lower():match("player%.rpp$") then reaper.Main_SaveProject(0, false) end
+			end
+			reaper.defer(saveLater)
 		end
-		reaper.defer(saveLater)
+		-- (06/12/2026) Premiers pas (instruments, sons, morceau, setlist), puis CC
+		local pp = StageDir() .. "aide/Stage-PremiersPas.lua"
+		if reaper.file_exists(pp) then
+			StagePremiersPas = { onDone = openCC }
+			dofile(pp)
+		else
+			openCC()
+		end
 		return
 	end
 	if gfx.getchar() < 0 then gfx.quit() return end

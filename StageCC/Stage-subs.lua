@@ -405,6 +405,26 @@ function StageUserIconsDir()
 	local home = os.getenv("USERPROFILE") or os.getenv("HOME") or reaper.GetResourcePath()
 	return home .. "\\Documents\\StageCC\\Icones\\"
 end
+-- (06/12/2026) LANGUE DU GUIDAGE : anglais par défaut, français si Windows est en français (lu une fois, mémorisé
+-- dans l'ExtState « Stage/Lang » ; le mettre à "fr" ou "en" à la main force la langue). TR(fr, en) choisit le texte.
+-- Seul le guidage (accueil, Premiers pas, messages d'aide) est bilingue ; le reste de CC est en français.
+function StageLang()
+	if StageLangCache then return StageLangCache end
+	local v = reaper.GetExtState("Stage", "Lang")
+	if v ~= "fr" and v ~= "en" then
+		v = "en"
+		if reaper.GetOS():match("Win") then
+			local out = reaper.ExecProcess('reg query "HKCU\\Control Panel\\International" /v LocaleName', 3000) or ""
+			if out:match("LocaleName%s+REG_SZ%s+fr") then v = "fr" end
+		elseif (os.getenv("LANG") or ""):match("^fr") then
+			v = "fr"
+		end
+		reaper.SetExtState("Stage", "Lang", v, true)
+	end
+	StageLangCache = v
+	return v
+end
+function TR(fr, en) return StageLang() == "fr" and fr or en end
 -- nom de fichier sans caractère interdit par Windows
 function StageIconFileName(name) return ((name or ""):gsub('[\\/:%*%?"<>|]', "_")) end
 function StageTempDir()
@@ -7117,7 +7137,7 @@ function ShowInstruments(max_columns)
 		else reaper.ExecProcess('explorer.exe "' .. dir .. '"', -2) end
 	end
 	local function iconHelp()
-		reaper.ShowMessageBox(
+		reaper.ShowMessageBox(TR(
 			"Chaque onglet (instrument ou chapitre) peut afficher une image à la place de son nom.\n\n" ..
 			"• Clic droit sur l'onglet, puis « Choisir une icône… » : choisissez une image PNG ou JPG, " ..
 			"StageCC la range lui-même.\n\n" ..
@@ -7125,44 +7145,50 @@ function ShowInstruments(max_columns)
 			"   en leur donnant le nom de l'onglet, par exemple « Piano.png ».\n" ..
 			"   Instrument : nom de l'effet sans « Inst ». Chapitre : début du nom du preset, avant le tiret.\n\n" ..
 			"Vos images passent avant celles livrées avec StageCC, et les mises à jour ne les touchent pas.",
-			"Icônes des onglets", 0)
+			"Each tab (instrument or chapter) can show a picture instead of its name.\n\n" ..
+			"• Right-click the tab, then \"Choose an icon…\": pick a PNG or JPG picture, StageCC stores it for you.\n\n" ..
+			"• Or copy your pictures yourself into this folder:\n   " .. StageUserIconsDir() .. "\n" ..
+			"   named after the tab, for example \"Piano.png\".\n" ..
+			"   Instrument: effect name without \"Inst\". Chapter: start of the preset name, before the dash.\n\n" ..
+			"Your pictures take priority over the ones shipped with StageCC, and updates never touch them."),
+			TR("Icônes des onglets", "Tab icons"), 0)
 	end
 	local function chooseTabIcon(name)
 		local ok, file
-		local title = "Icône pour « " .. name .. " »"
+		local title = TR("Icône pour « ", "Icon for \"") .. name .. TR(" »", "\"")
 		if reaper.JS_Dialog_BrowseForOpenFiles then
-			local r, f = reaper.JS_Dialog_BrowseForOpenFiles(title, "", "", "Images (PNG, JPG)\0*.png;*.jpg;*.jpeg\0", false)
+			local r, f = reaper.JS_Dialog_BrowseForOpenFiles(title, "", "", TR("Images (PNG, JPG)", "Pictures (PNG, JPG)") .. "\0*.png;*.jpg;*.jpeg\0", false)
 			ok, file = (r == 1), f
 		else
-			ok, file = reaper.GetUserFileNameForRead("", title .. " (PNG ou JPG)", "png")
+			ok, file = reaper.GetUserFileNameForRead("", title .. TR(" (PNG ou JPG)", " (PNG or JPG)"), "png")
 		end
 		if not ok or not file or file == "" then return end
 		local ext = (file:match("%.[^%.\\/]+$") or ""):lower()
 		if ext ~= ".png" and ext ~= ".jpg" and ext ~= ".jpeg" then
-			reaper.ShowMessageBox("Choisissez une image PNG ou JPG.", title, 0) return
+			reaper.ShowMessageBox(TR("Choisissez une image PNG ou JPG.", "Please choose a PNG or JPG picture."), title, 0) return
 		end
 		local fi = io.open(file, "rb")
-		if not fi then reaper.ShowMessageBox("Impossible de lire cette image.", title, 0) return end
+		if not fi then reaper.ShowMessageBox(TR("Impossible de lire cette image.", "This picture cannot be read."), title, 0) return end
 		local data = fi:read("*a") fi:close()
 		local dir = StageUserIconsDir()
 		reaper.RecursiveCreateDirectory(dir, 0)
 		local base = dir .. StageIconFileName(name)
 		for _, e in ipairs(USER_EXT) do os.remove(base .. e) end -- une seule image par onglet
 		local fo = io.open(base .. ext, "wb")
-		if not fo then reaper.ShowMessageBox("Impossible d'écrire dans " .. dir, title, 0) return end
+		if not fo then reaper.ShowMessageBox(TR("Impossible d'écrire dans ", "Cannot write to ") .. dir, title, 0) return end
 		fo:write(data) fo:close()
 		if not refreshTabIcon(name) then -- image que REAPER ne sait pas afficher
 			os.remove(base .. ext)
 			refreshTabIcon(name)
-			reaper.ShowMessageBox("Cette image ne peut pas être affichée. Essayez une image PNG.", title, 0)
+			reaper.ShowMessageBox(TR("Cette image ne peut pas être affichée. Essayez une image PNG.", "This picture cannot be displayed. Try a PNG picture."), title, 0)
 		end
 	end
 	local function TabIconMenu(name)
 		local shown = name:gsub("[|&]", "")
 		local has = userIconPath(name) ~= nil
 		gfx.x, gfx.y = gfx.mouse_x, gfx.mouse_y
-		local c = gfx.showmenu("Choisir une icône pour « " .. shown .. " »…|" .. (has and "" or "#") ..
-			"Retirer mon icône||Ouvrir mon dossier d'icônes|Comment ça marche ?")
+		local c = gfx.showmenu(TR("Choisir une icône pour « " .. shown .. " »…|", "Choose an icon for \"" .. shown .. "\"…|") .. (has and "" or "#") ..
+			TR("Retirer mon icône||Ouvrir mon dossier d'icônes|Comment ça marche ?", "Remove my icon||Open my icons folder|How does it work?"))
 		if c == 1 then chooseTabIcon(name)
 		elseif c == 2 then
 			local base = StageUserIconsDir() .. StageIconFileName(name)
@@ -11708,13 +11734,14 @@ function ShowLive()
 	-- Prévenu une seule fois par session de REAPER.
 	if reaper.GetExtState(WIN, "ExtWarned") ~= "1" then
 		local miss = {}
-		if not reaper.CF_GetSWSVersion then miss[#miss + 1] = "SWS/S&M (indispensable : snapshots, décompte, presets d'instrument)" end
-		if not reaper.JS_Window_Find then miss[#miss + 1] = "js_ReaScriptAPI (conseillé : fenêtres, synchro)" end
+		if not reaper.CF_GetSWSVersion then miss[#miss + 1] = TR("SWS/S&M (indispensable : snapshots, décompte, presets d'instrument)", "SWS/S&M (required: snapshots, count-in, instrument presets)") end
+		if not reaper.JS_Window_Find then miss[#miss + 1] = TR("js_ReaScriptAPI (conseillé : fenêtres, synchro)", "js_ReaScriptAPI (recommended: windows, sync)") end
 		if #miss > 0 then
 			reaper.SetExtState(WIN, "ExtWarned", "1", false)
-			reaper.ShowMessageBox("Il manque à Stage :\n\n- " .. table.concat(miss, "\n- ")
-				.. "\n\nPour les installer : Extensions > ReaPack > Browse packages, chercher le nom, Installer, puis redémarrer REAPER.",
-				"Stage - extensions", 0)
+			reaper.ShowMessageBox(TR("Il manque à StageCC :", "StageCC is missing:") .. "\n\n- " .. table.concat(miss, "\n- ")
+				.. TR("\n\nPour les installer : Extensions > ReaPack > Browse packages, chercher le nom, Installer, puis redémarrer REAPER.",
+					"\n\nTo install them: Extensions > ReaPack > Browse packages, search for the name, Install, then restart REAPER."),
+				"StageCC - extensions", 0)
 		end
 	end
 	-- (06/12/2026) carte son : si REAPER n'arrive pas à ouvrir l'audio, CC le dit en français (une fois par session),
@@ -11726,10 +11753,13 @@ function ShowLive()
 		local function audioCheck()
 			if reaper.Audio_IsRunning() ~= 0 then return end
 			if reaper.time_precise() - tA < 1.5 then reaper.defer(audioCheck) return end
-			if reaper.ShowMessageBox("Le son de REAPER ne fonctionne pas : la carte son n'a pas pu être ouverte.\n\n"
+			if reaper.ShowMessageBox(TR("Le son de REAPER ne fonctionne pas : la carte son n'a pas pu être ouverte.\n\n"
 				.. "Choisissez votre interface audio dans les préférences de REAPER, rubrique Audio > Device "
 				.. "(ASIO si vous avez une interface audio, sinon DirectSound).\n\nOuvrir les préférences maintenant ?",
-				"CC - carte son", 4) == 6 then
+				"REAPER has no sound: the audio device could not be opened.\n\n"
+				.. "Choose your audio interface in REAPER's preferences, Audio > Device "
+				.. "(ASIO if you have an audio interface, otherwise DirectSound).\n\nOpen the preferences now?"),
+				TR("CC - carte son", "CC - audio device"), 4) == 6 then
 				reaper.Main_OnCommand(40016, 0) -- Options : Preferences
 			end
 		end
@@ -11792,6 +11822,26 @@ function ShowLive()
 		StageAccueil = { onCreated = function() return ShowLive() end }
 		dofile(StageDir() .. "aide/Stage-Accueil.lua")
 		return
+	end
+	-- (06/12/2026) Premiers pas commencés mais pas finis (« Stage/FirstSteps » = étapes faites) : proposés une fois
+	-- par session de REAPER, sur le Player ; un ancien utilisateur (aucune trace) n'est jamais sollicité
+	do
+		local fs = reaper.GetExtState("Stage", "FirstSteps")
+		local pp = StageDir() .. "aide/Stage-PremiersPas.lua"
+		if PlayerProj and fs ~= "" and fs ~= "done" and reaper.GetExtState(WIN, "FirstStepsAsked") ~= "1" and reaper.file_exists(pp) then
+			reaper.SetExtState(WIN, "FirstStepsAsked", "1", false)
+			local n = 0 for _ in fs:gmatch("%d") do n = n + 1 end
+			local r = reaper.ShowMessageBox(TR("Premiers pas : " .. n .. " étape(s) sur 4 faites.\n\nReprendre maintenant ?\n(Non : plus tard ; Annuler : ne plus proposer)",
+				"First steps: " .. n .. " of 4 step(s) done.\n\nResume now?\n(No: later; Cancel: never ask again)"), "CC", 3)
+			if r == 6 then
+				reaper.SelectProjectInstance(PlayerProj)
+				StagePremiersPas = { onDone = function() return ShowLive() end }
+				dofile(pp)
+				return
+			elseif r == 2 then
+				reaper.SetExtState("Stage", "FirstSteps", "done", true)
+			end
+		end
 	end
 	if not PlayerProj then
 		-- pas de Player ouvert : NewRegion se comporte comme l'ancienne Structure du morceau
