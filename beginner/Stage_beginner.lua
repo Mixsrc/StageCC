@@ -170,6 +170,66 @@ local function restartReaper()
 	reaper.Main_OnCommand(40004, 0) -- Fichier : Quitter REAPER
 end
 
+-- (06/12/2026) installation de StageCC sans fenêtres de ReaPack (choix B) : un PowerShell caché masque la fenêtre
+-- « ReaPack: Operation in progress » et valide le rapport « Transaction report » quand il annonce un succès
+-- (le rapport est modal : le script est suspendu tant qu'il est ouvert, d'où ce gardien hors de REAPER).
+-- Un rapport d'erreur n'est jamais caché : il est remis au premier plan. Résultat dans QUIET : « ok » ou « err:<texte> ».
+local QUIET = TMP .. "\\reapack-quiet.txt"
+local function quietReaPack()
+	local exe = reaper.GetExePath() .. "\\reaper.exe"
+	reaper.RecursiveCreateDirectory(TMP, 0)
+	os.remove(QUIET)
+	local ps = [[
+$exe = ']] .. exe:gsub("'", "''") .. [['
+$out = ']] .. QUIET:gsub("'", "''") .. [['
+Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public class SbW {
+  public delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr p);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  public static string Text(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+}
+"@
+$t0 = Get-Date
+while (((Get-Date) - $t0).TotalSeconds -lt 180) {
+  $ids = @(Get-Process reaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object { [uint32]$_.Id })
+  if ($ids.Count -eq 0) { break }
+  $script:rep = [IntPtr]::Zero
+  $cb = [SbW+EnumProc]{ param($h, $p)
+    $wp = [uint32]0; [void][SbW]::GetWindowThreadProcessId($h, [ref]$wp)
+    if ($ids -contains $wp) {
+      $txt = [SbW]::Text($h)
+      if ($txt -like 'ReaPack: Operation in progress*' -and [SbW]::IsWindowVisible($h)) { [void][SbW]::ShowWindow($h, 0) }
+      elseif ($txt -eq 'Transaction report') { $script:rep = $h }
+    }
+    return $true }
+  [void][SbW]::EnumWindows($cb, [IntPtr]::Zero)
+  if ($script:rep -ne [IntPtr]::Zero) {
+    $lab = [SbW]::Text([SbW]::GetDlgItem($script:rep, 200))
+    if ($lab -like 'All done!*' -or $lab -like 'Operation completed successfully*') {
+      [void][SbW]::PostMessage($script:rep, 0x0111, [IntPtr]1, [IntPtr]::Zero)
+      Set-Content -LiteralPath $out -Value 'ok' -Encoding UTF8
+    } else {
+      [void][SbW]::ShowWindow($script:rep, 5); [void][SbW]::SetForegroundWindow($script:rep)
+      Set-Content -LiteralPath $out -Value ('err:' + $lab) -Encoding UTF8
+    }
+    break
+  }
+  Start-Sleep -Milliseconds 100
+}
+]]
+	writeAll(TMP .. "\\reapack-quiet.ps1", ps)
+	writeAll(TMP .. "\\reapack-quiet.bat", '@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' .. TMP .. '\\reapack-quiet.ps1"\r\n')
+	runHidden(TMP .. "\\reapack-quiet.bat")
+end
+
 ---------------------------------------------------------------------------------------------------
 -- Fenêtre (Material Design, bleu, sans barre du haut ni du bas)
 ---------------------------------------------------------------------------------------------------
@@ -238,9 +298,10 @@ local function allSteps()
 	step("Ajouter le dépôt StageCC", "Ajouté aux dépôts de ReaPack.",
 		"Le dépôt StageCC est ajouté à ReaPack, sans toucher à vos autres dépôts.")
 	step("Redémarrer REAPER", "REAPER a redémarré.",
-		"REAPER ne charge ses extensions qu'au démarrage : il va se fermer puis se rouvrir tout seul, et cette fenêtre reviendra. Ne touchez à rien. Ensuite, ReaPack affichera une fenêtre en anglais « All done! » : cliquez OK.")
+		"REAPER ne charge ses extensions qu'au démarrage : il va se fermer puis se rouvrir tout seul, et cette fenêtre reviendra. Ne touchez à rien.")
 	step("Installer StageCC", "StageCC est installé (Scripts\\StageCC).",
-		"ReaPack installe StageCC. Quand sa fenêtre en anglais « All done! » s'affiche, cliquez OK.")
+		reaper.JS_Window_Find and "StageCC est téléchargé depuis GitHub et installé par ReaPack, le gestionnaire d'extensions de REAPER. Cela prend environ une minute : ne touchez à rien."
+			or "ReaPack installe StageCC. Quand sa fenêtre en anglais « All done! » s'affiche, cliquez OK.")
 	step("Ouvrir CC", "Tout est prêt : CC s'ouvre dans un instant.",
 		"StageCC est installé : CC, le centre de commande, s'ouvre. Plus tard, vous le retrouverez dans Actions > Show action list, « Stage-Live ».")
 end
@@ -304,6 +365,7 @@ local function tick()
 		if S.cur == 5 then
 			if stageInstalled() then S.cur = 6 S.wait = reaper.time_precise() return end
 			if not syncAsked and reaper.time_precise() - t0 > 1.5 then -- le guide est affiché : on lance l'installation
+				if reaper.JS_Window_Find then quietReaPack() end -- (06/12/2026) fenêtres de ReaPack masquées
 				if reaper.ReaPack_AddSetRepository then
 					reaper.ReaPack_AddSetRepository(REPO_NAME, INDEX_URL, true, 1)
 					if reaper.ReaPack_ProcessQueue then reaper.ReaPack_ProcessQueue(false) end
@@ -311,6 +373,16 @@ local function tick()
 				local id = reaper.NamedCommandLookup("_REAPACK_SYNC")
 				if id and id > 0 then reaper.Main_OnCommand(id, 0) end
 				syncAsked = true
+			end
+			-- (06/12/2026) avancement lu dans le titre de la fenêtre masquée de ReaPack (« … (42%) »)
+			if reaper.JS_Window_Find then
+				local h = reaper.JS_Window_Find("ReaPack: Operation in progress", false)
+				local pc = h and tonumber((reaper.JS_Window_GetTitle(h) or ""):match("%((%d+)%%%)"))
+				if pc then S.frac = pc / 100 S.label = "Téléchargement de StageCC… " .. pc .. " %" end
+			end
+			local q = readAll(QUIET)
+			if q and q:find("err:") then
+				S.err = "ReaPack signale un problème : « " .. (q:match("err:(.-)%s*$") or "") .. " ». Lisez sa fenêtre en anglais « Transaction report », cliquez OK, puis relancez Stage_beginner." return
 			end
 			if reaper.time_precise() - t0 > 120 then
 				S.err = "StageCC n'a pas été installé. Ouvrez Extensions > ReaPack > Browse packages et installez « StageCC »." return
@@ -330,7 +402,8 @@ function reaperDialogsOpen()
 	local b = reaper.JS_Window_Find("Browse packages", true)
 	if b then reaper.JS_WindowMessage_Post(b, "WM_CLOSE", 0, 0, 0, 0) return true end
 	for _, t in ipairs({ "ReaPack Notice", "ReaPack Report", "Transaction report", "ReaPack" }) do
-		if reaper.JS_Window_Find(t, true) then return true end
+		local h = reaper.JS_Window_Find(t, true)
+		if h and (not reaper.JS_Window_IsVisible or reaper.JS_Window_IsVisible(h)) then return true end
 	end
 	return false
 end
@@ -362,13 +435,14 @@ local function draw()
 		gfx.x, gfx.y = x + 32, y gfx.drawstr(s.title)
 		if kind ~= "todo" then
 			font(13) col(C.sub) gfx.x, gfx.y = x + 32, y + 20
-			gfx.drawstr(kind == "run" and (S.label and (S.cur == 2 or S.cur == 4) and S.mode == "install" and S.label or "En cours…") or (kind == "err" and "Échec" or s.done))
+			gfx.drawstr(kind == "run" and (S.label and ((S.mode == "install" and (S.cur == 2 or S.cur == 4)) or (S.mode == "guide" and S.cur == 5)) and S.label or "En cours…") or (kind == "err" and "Échec" or s.done))
 		end
 		y = y + 44
 	end
 	-- progression
 	local n = #S.steps
-	local p = ((S.cur - 1) + ((S.mode == "install" and S.cur == 2) and ((S.extIdx - 1 + S.frac) / #EXT) or 0)) / n
+	local p = ((S.cur - 1) + ((S.mode == "install" and S.cur == 2) and ((S.extIdx - 1 + S.frac) / #EXT)
+		or ((S.mode == "guide" and S.cur == 5) and S.frac or 0))) / n
 	if S.finished then p = 1 end
 	y = y + 6
 	font(13) col(C.sub) gfx.x, gfx.y = x, y gfx.drawstr(S.err and "Interrompu" or (S.finished and "Terminé" or S.steps[S.cur].title .. "…"))

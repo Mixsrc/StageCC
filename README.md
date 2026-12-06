@@ -28,9 +28,11 @@ Ouvrez REAPER, puis suivez les numéros :
 
 ![Téléchargements, puis double-clic sur Stage_beginner.lua](images/etape3-telechargements.png)
 
-**Stage_beginner.lua est sélectionné dans la liste : cliquez Run**
+**Cliquez sur la ligne « Script: Stage_beginner.lua » pour la sélectionner, puis sur Run/close**
 
-![Run](images/etape4-run.png)
+![Ligne Stage_beginner.lua, puis Run/close](images/etape4-run.png)
+
+Attention : REAPER sélectionne parfois une autre ligne juste après le chargement. Vérifiez que c'est bien « Script: Stage_beginner.lua » qui est en surbrillance avant de cliquer.
 
 ### 3. Laissez faire
 
@@ -39,15 +41,14 @@ Stage_beginner fait le reste, dans une seule fenêtre de progression :
 - il installe **ReaPack**, **SWS** et **js_ReaScriptAPI** (extensions de REAPER dont StageCC a besoin) ;
 - il ajoute le dépôt StageCC à ReaPack ;
 - il **ferme puis rouvre REAPER tout seul** (les extensions ne se chargent qu'au démarrage) : ne touchez à rien, la fenêtre revient ;
-- ReaPack affiche alors une fenêtre en anglais « All done! » : cliquez **OK** ;
-- StageCC s'installe et CC s'ouvre.
+- StageCC s'installe (environ une minute) et CC s'ouvre.
 
 Au premier lancement, CC vous propose de **créer votre Player** : c'est votre instrument, une piste « Clavier » sur laquelle vous jouez. Il est rangé dans `Documents\StageCC\Player`.
 
 ### Deux fenêtres de REAPER que vous pourriez voir
 
-- **La fenêtre de licence de REAPER** (version d'évaluation) : elle s'affiche au démarrage de REAPER, indépendamment de StageCC. Attendez quelques secondes puis cliquez **Still evaluating**, ou entrez votre licence.
-- **Le choix de la carte son** : si REAPER n'a encore aucune carte son réglée, il vous la demande. Choisissez votre interface audio (ou « WASAPI » pour la carte son de l'ordinateur). StageCC n'y touche pas.
+- **La fenêtre de licence de REAPER** (version d'évaluation) : elle s'affiche au démarrage de REAPER, indépendamment de StageCC. Cliquez dans la fenêtre, attendez la fin du décompte du bouton, puis cliquez **Still Evaluating** (ou entrez votre licence).
+- **Le choix de la carte son** : si REAPER n'a encore aucune carte son réglée, il vous la demande. Choisissez **ASIO** et votre interface audio si vous en avez une, sinon **DirectSound**. StageCC n'y touche pas ; si le son ne s'ouvre pas, CC vous le signale.
 
 ## Installation à la main avec ReaPack
 

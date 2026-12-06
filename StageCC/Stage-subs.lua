@@ -11717,6 +11717,24 @@ function ShowLive()
 				"Stage - extensions", 0)
 		end
 	end
+	-- (06/12/2026) carte son : si REAPER n'arrive pas à ouvrir l'audio, CC le dit en français (une fois par session),
+	-- au lieu de laisser seule l'erreur anglaise de REAPER. On tente d'abord de l'ouvrir (Audio_Init), puis on vérifie.
+	if reaper.Audio_IsRunning and reaper.GetExtState(WIN, "AudioWarned") ~= "1" and reaper.Audio_IsRunning() == 0 then
+		reaper.SetExtState(WIN, "AudioWarned", "1", false)
+		if reaper.Audio_Init then reaper.Audio_Init() end
+		local tA = reaper.time_precise()
+		local function audioCheck()
+			if reaper.Audio_IsRunning() ~= 0 then return end
+			if reaper.time_precise() - tA < 1.5 then reaper.defer(audioCheck) return end
+			if reaper.ShowMessageBox("Le son de REAPER ne fonctionne pas : la carte son n'a pas pu être ouverte.\n\n"
+				.. "Choisissez votre interface audio dans les préférences de REAPER, rubrique Audio > Device "
+				.. "(ASIO si vous avez une interface audio, sinon DirectSound).\n\nOuvrir les préférences maintenant ?",
+				"CC - carte son", 4) == 6 then
+				reaper.Main_OnCommand(40016, 0) -- Options : Preferences
+			end
+		end
+		reaper.defer(audioCheck)
+	end
 	-- bouton bascule : relancé (barre d'outils, raccourci) alors qu'il tourne déjà, le script s'arrête
 	-- au lieu d'afficher la boîte « ReaScript task control » ; le bouton s'allume / s'éteint
 	if reaper.set_action_options then reaper.set_action_options(1) end
