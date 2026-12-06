@@ -27,9 +27,12 @@ local function TR(fr, en) return LANG == "fr" and fr or en end
 local TITLE = "StageCC - installation"
 
 -- extensions à poser (Windows 64 bits) ; « have » : déjà chargée dans ce REAPER
+-- (06/12/2026) « urls » : adresses de secours essayées dans l'ordre (Codeberg est souvent injoignable ;
+-- l'ancienne adresse GitHub de ReaPack sert la même DLL v1.2.6)
 local EXT = {
 	{ id = "reapack", label = "ReaPack", file = "reaper_reapack-x64.dll", size = 2719232,
 	  url = "https://codeberg.org/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-x64.dll",
+	  urls = { "https://github.com/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-x64.dll" },
 	  have = function() return reaper.ReaPack_BrowsePackages ~= nil end },
 	{ id = "sws", label = "SWS", file = "reaper_sws-x64.dll", size = 4000000,
 	  url = "https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-x64.dll",
@@ -69,13 +72,13 @@ local function runHidden(bat)
 end
 
 -- téléchargement en tâche de fond : renvoie une table que poll() fait avancer
-local function startDownload(e)
+local function startDownload(e, url)
 	reaper.RecursiveCreateDirectory(TMP, 0)
 	local tmp, done, err = TMP .. "\\" .. e.file .. ".part", TMP .. "\\" .. e.id .. ".done", TMP .. "\\" .. e.id .. ".err"
 	os.remove(tmp) os.remove(done) os.remove(err)
 	local bat = TMP .. "\\" .. e.id .. ".bat"
 	writeAll(bat, "@echo off\r\nchcp 65001 >nul\r\n"
-		.. '"%SystemRoot%\\System32\\curl.exe" -L -f -s -S --retry 2 -o "' .. tmp .. '" "' .. e.url .. '" 2> "' .. err .. '"\r\n'
+		.. '"%SystemRoot%\\System32\\curl.exe" -L -f -s -S --retry 2 -o "' .. tmp .. '" "' .. (url or e.url) .. '" 2> "' .. err .. '"\r\n'
 		.. 'if errorlevel 1 (echo ko> "' .. done .. '") else (echo ok> "' .. done .. '")\r\n')
 	runHidden(bat)
 	return { e = e, tmp = tmp, done = done, err = err, t0 = reaper.time_precise() }
@@ -362,12 +365,28 @@ local function tick()
 			local e = EXT[S.extIdx]
 			if not e then S.cur = 3 return end
 			if e.have() or exists(UP .. "\\" .. e.file) then S.extIdx = S.extIdx + 1 return end
-			if not S.dl then S.dl = startDownload(e) S.label = TR("Téléchargement de ", "Downloading ") .. e.label .. "…" end
+			-- (06/12/2026) toutes les adresses, deux fois, avant d'abandonner ; puis message clair et bouton Réessayer
+			local list = { e.url }
+			for _, u in ipairs(e.urls or {}) do list[#list + 1] = u end
+			S.try = S.try or 1
+			if not S.dl then
+				S.dl = startDownload(e, list[(S.try - 1) % #list + 1])
+				S.label = TR("Téléchargement de ", "Downloading ") .. e.label .. (S.try > 1 and TR(" (nouvel essai)…", " (retrying)…") or "…")
+			end
 			S.frac = math.min(.95, fsize(S.dl.tmp) / e.size)
 			local r, msg = pollDownload(S.dl)
 			if r == nil then return end
 			S.dl = nil
-			if not r then S.err = e.label .. " : " .. msg return end
+			if not r then
+				if S.try < 2 * #list then S.try = S.try + 1 return end
+				S.try = nil
+				S.err = TR("Le site de " .. e.label .. " ne répond pas. Vérifiez votre connexion Internet, puis cliquez Réessayer. Si ça persiste, réessayez plus tard.",
+					"The " .. e.label .. " website does not respond. Check your Internet connection, then click Retry. If it persists, try again later.")
+				S.errDetail = msg
+				S.retry = function() S.err, S.errDetail, S.retry = nil, nil, nil end
+				return
+			end
+			S.try = nil
 			S.extIdx = S.extIdx + 1
 		elseif S.cur == 3 then
 			local ok, msg = addRepository()
@@ -486,9 +505,13 @@ local function draw()
 	col(S.err and C.red or C.blue) gfx.circle(x + 18, y + 18, 7, 0, 1) gfx.x, gfx.y = x + 16, y + 11 font(12, true) gfx.drawstr(S.err and "!" or "i")
 	font(14) wrap(msg, x + 36, y + 9, w - 50, 20)
 	y = y + bh + 14
+	if S.err and S.errDetail then -- détail technique (curl…), en petit
+		font(11) col(C.sub) y = wrap(S.errDetail, x + 4, y - 6, w - 8, 15) + 8
+	end
 	-- bouton : seulement en cas d'erreur ou à la fin du guide (pas de fermeture pendant l'installation)
 	if S.err then
 		if button(TR("Fermer", "Close"), x + w - 120, y, 120, 34, false) then S.closeNow = true end
+		if S.retry and button(TR("Réessayer", "Retry"), x + w - 260, y, 130, 34, true) then S.retry() end
 	end
 	if S.doneAt and reaper.time_precise() - S.doneAt > DONE_SHOW then S.doneAt = nil S.openNow = true end
 	if S.openNow then S.openNow = false openCC() S.closeNow = true end
