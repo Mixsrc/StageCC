@@ -4,7 +4,7 @@
 
 StageCC is a command center for playing live with REAPER: your sounds become presets, arranged in setlists, that you recall with one touch while you play your keyboard.
 
-Runs on **64-bit Windows**, with REAPER. The guidance (installer, welcome, first steps, help messages) follows your Windows language: English, or French on a French Windows. The rest of CC is in French for now.
+Runs on **64-bit Windows**, with REAPER. The guidance (installer, welcome, first steps, help messages) follows your Windows language: English, or French on a French Windows. The rest of StageCC is in French for now.
 
 ## Installation
 
@@ -43,16 +43,16 @@ Stage_beginner does the rest, in a single progress window:
 - it installs **ReaPack**, **SWS** and **js_ReaScriptAPI** (REAPER extensions StageCC needs);
 - it adds the StageCC repository to ReaPack;
 - it **closes and reopens REAPER by itself** (extensions only load at startup): don't touch anything, the window comes back;
-- StageCC installs (about a minute) and CC opens.
+- StageCC installs (about a minute) and opens.
 
-On first launch, CC offers to **create your Player**: it is your instrument, a "Keyboard" track you play on. It is stored in `Documents\StageCC\Player`.
+On first launch, StageCC offers to **create your Player**: it is your instrument, a "Keyboard" track you play on. It is stored in `Documents\StageCC\Player`.
 
-Then come the **First steps**, in 4 steps: pick your instruments among those installed on the computer, keep a first sound for each, copy one of your recent songs (the original is left untouched) or create a demo song; CC then creates your first setlist and takes you to Preparation or Concert. You can stop and resume them later.
+Then come the **First steps**, in 4 steps: pick your instruments among those installed on the computer, keep a first sound for each, copy one of your recent songs (the original is left untouched) or create a demo song; StageCC then creates your first setlist and takes you to Preparation or Concert. You can stop and resume them later.
 
 ### Two REAPER windows you may see
 
 - **REAPER's license window** (evaluation version): it shows when REAPER starts, independently of StageCC. Click in the window, wait for the button's countdown to end, then click **Still Evaluating** (or enter your license).
-- **The audio device choice**: if REAPER has no audio device set yet, it asks for one. Choose **ASIO** and your audio interface if you have one, otherwise **DirectSound**. StageCC doesn't touch it; if the sound does not open, CC tells you.
+- **The audio device choice**: if REAPER has no audio device set yet, it asks for one. Choose **ASIO** and your audio interface if you have one, otherwise **DirectSound**. StageCC doesn't touch it; if the sound does not open, StageCC tells you.
 
 ## Manual installation with ReaPack
 
@@ -119,16 +119,16 @@ Stage_beginner fait le reste, dans une seule fenêtre de progression :
 - il installe **ReaPack**, **SWS** et **js_ReaScriptAPI** (extensions de REAPER dont StageCC a besoin) ;
 - il ajoute le dépôt StageCC à ReaPack ;
 - il **ferme puis rouvre REAPER tout seul** (les extensions ne se chargent qu'au démarrage) : ne touchez à rien, la fenêtre revient ;
-- StageCC s'installe (environ une minute) et CC s'ouvre.
+- StageCC s'installe (environ une minute) et s'ouvre.
 
-Au premier lancement, CC vous propose de **créer votre Player** : c'est votre instrument, une piste « Clavier » sur laquelle vous jouez. Il est rangé dans `Documents\StageCC\Player`.
+Au premier lancement, StageCC vous propose de **créer votre Player** : c'est votre instrument, une piste « Clavier » sur laquelle vous jouez. Il est rangé dans `Documents\StageCC\Player`.
 
-Viennent ensuite les **Premiers pas**, en 4 étapes : choisir vos instruments parmi ceux installés sur l'ordinateur, garder un premier son pour chacun, copier un de vos morceaux récents (l'original n'est pas touché) ou créer un morceau d'exemple, puis CC crée votre première setlist et vous emmène en Préparation ou en Concert. Vous pouvez les interrompre et les reprendre plus tard.
+Viennent ensuite les **Premiers pas**, en 4 étapes : choisir vos instruments parmi ceux installés sur l'ordinateur, garder un premier son pour chacun, copier un de vos morceaux récents (l'original n'est pas touché) ou créer un morceau d'exemple, puis StageCC crée votre première setlist et vous emmène en Préparation ou en Concert. Vous pouvez les interrompre et les reprendre plus tard.
 
 ### Deux fenêtres de REAPER que vous pourriez voir
 
 - **La fenêtre de licence de REAPER** (version d'évaluation) : elle s'affiche au démarrage de REAPER, indépendamment de StageCC. Cliquez dans la fenêtre, attendez la fin du décompte du bouton, puis cliquez **Still Evaluating** (ou entrez votre licence).
-- **Le choix de la carte son** : si REAPER n'a encore aucune carte son réglée, il vous la demande. Choisissez **ASIO** et votre interface audio si vous en avez une, sinon **DirectSound**. StageCC n'y touche pas ; si le son ne s'ouvre pas, CC vous le signale.
+- **Le choix de la carte son** : si REAPER n'a encore aucune carte son réglée, il vous la demande. Choisissez **ASIO** et votre interface audio si vous en avez une, sinon **DirectSound**. StageCC n'y touche pas ; si le son ne s'ouvre pas, StageCC vous le signale.
 
 ## Installation à la main avec ReaPack
 

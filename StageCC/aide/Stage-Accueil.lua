@@ -4,7 +4,7 @@
 --   Documents\StageCC\Player\Player.rpp, une piste « Clavier » avec ReaSynth, tous les claviers MIDI, en écoute.
 -- Lancé par CC (Stage-subs.lua, ShowLive) ; à la fin, CC s'ouvre sur ce Player (StageAccueil.onCreated).
 
-local TITLE = "CC"
+local TITLE = "StageCC"
 local W, H = 560, 470
 local C = { bg = { 1, 1, 1 }, text = { .12, .12, .12 }, sub = { .42, .42, .42 }, muted = { .66, .66, .66 },
 	blue = { 0x18 / 255, 0x5F / 255, 0xA5 / 255 }, tint = { .90, .94, .98 }, white = { 1, 1, 1 }, red = { .70, .18, .18 } }
@@ -35,7 +35,7 @@ local POINTS = {
 	  TR("Chaque réglage de votre instrument s'enregistre en preset, que vous rappelez d'un toucher. Vous les rangez en setlists pour vos concerts.",
 	     "Each setting of your instrument is saved as a preset you recall with one touch. You arrange them in setlists for your gigs.") },
 	{ TR("Vos morceaux à côté", "Your songs alongside"),
-	  TR("CC les retrouve et vous les fait écouter pendant que vous jouez.", "CC finds them and plays them back while you play.") },
+	  TR("StageCC les retrouve et vous les fait écouter pendant que vous jouez.", "StageCC finds them and plays them back while you play.") },
 }
 
 local function playerPath()
@@ -85,8 +85,8 @@ local function draw()
 	col(C.blue) fillRound(x, y, 44, 44, 10)
 	col(C.white) font(22, true) local s = "CC" local sw, sh = gfx.measurestr(s)
 	gfx.x, gfx.y = x + (44 - sw) / 2, y + (44 - sh) / 2 gfx.drawstr(s)
-	font(19, true) col(C.text) gfx.x, gfx.y = x + 58, y + 2 gfx.drawstr(TR("Bienvenue dans CC", "Welcome to CC"))
-	font(14) col(C.sub) gfx.x, gfx.y = x + 58, y + 26 gfx.drawstr(TR("Pour commencer, CC a besoin de votre Player", "To get started, CC needs your Player"))
+	font(19, true) col(C.text) gfx.x, gfx.y = x + 58, y + 2 gfx.drawstr(TR("Bienvenue dans StageCC", "Welcome to StageCC"))
+	font(14) col(C.sub) gfx.x, gfx.y = x + 58, y + 26 gfx.drawstr(TR("Pour commencer, StageCC a besoin de votre Player", "To get started, StageCC needs your Player"))
 	y = y + 66
 	-- les trois points
 	for i, p in ipairs(POINTS) do

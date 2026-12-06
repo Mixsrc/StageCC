@@ -15,7 +15,7 @@
 -- Textes bilingues : TR(fr, en) de Stage-subs.lua.
 
 local CFG = StagePremiersPas or {}
-local TITLE = TR("CC - Premiers pas", "CC - First steps")
+local TITLE = TR("StageCC - Premiers pas", "StageCC - First steps")
 local W, H = 600, 600
 local C = { bg = { 1, 1, 1 }, text = { .12, .12, .12 }, sub = { .42, .42, .42 }, muted = { .66, .66, .66 },
 	blue = { 0x18 / 255, 0x5F / 255, 0xA5 / 255 }, tint = { .90, .94, .98 }, white = { 1, 1, 1 },
@@ -89,7 +89,9 @@ end
 
 local function playerProj() return (StagePlayerProj and StagePlayerProj()) or 0 end
 local function playerTrack() return reaper.GetTrack(playerProj(), 0) end
-local function shortName(n) return (n:gsub("%s*%(.-%)%s*$", "")) end
+-- nom sans suffixe de canaux (« (34ch) », « (8 out) ») puis sans éditeur (« (Kushview) »)
+local function cleanName(n) return (n:gsub("%s*%(%d+%s*ch%)%s*$", ""):gsub("%s*%(%d+%s*out%)%s*$", "")) end
+local function shortName(n) return (cleanName(n):gsub("%s*%(.-%)%s*$", "")) end
 local function safeName(n) return (n:gsub('[\\/:%*%?"<>|]', "_")):gsub("^%s+", ""):gsub("%s+$", "") end
 
 -- instruments de la piste du Player : { idx, name } pour chaque effet « Inst … »
@@ -107,18 +109,27 @@ end
 ---------------------------------------------------------------------------------------------------
 -- 1. Instruments : liste lue dans les caches de REAPER (aucune analyse)
 ---------------------------------------------------------------------------------------------------
+-- outils qui se déclarent « instrument » sans en être (arpégiateurs, contrôleurs, hôtes de plugins) :
+-- masqués, mais « Tout afficher » les montre (on ne peut pas tout prévoir)
+local NOT_INST = { "realearn", "bluearp", "element", "arpeggi", "bidule", "metaplugin", "patchwork", "kushview" }
+local function isTool(e)
+	local t = (e.name .. " " .. e.vendor):lower()
+	for _, k in ipairs(NOT_INST) do if t:find(k, 1, true) then return true end end
+	return false
+end
 local function scanInstruments()
 	local list, seen = {}, {}
 	local function add(name, kind, prefix)
-		name = name:gsub("^%s+", ""):gsub("%s+$", "")
+		name = cleanName(name:gsub("^%s+", ""):gsub("%s+$", ""))
 		if name == "" then return end
 		local key = shortName(name):lower()
 		if seen[key] then
-			if kind == "VST3" and seen[key].kind == "VST" then seen[key].kind, seen[key].add = kind, prefix .. name end
+			if kind == "VST3" and seen[key].kind == "VST" then seen[key].kind, seen[key].full, seen[key].prefix = kind, name, prefix end
 			return
 		end
 		local vendor = name:match("%(([^%(%)]-)%)%s*$") or ""
-		local e = { name = shortName(name), vendor = vendor, kind = kind, add = prefix .. name, on = false }
+		local e = { name = shortName(name), vendor = vendor, kind = kind, full = name, prefix = prefix, on = false }
+		e.reaper = vendor:lower() == "cockos"
 		seen[key] = e list[#list + 1] = e
 	end
 	local rp = reaper.GetResourcePath()
@@ -130,7 +141,7 @@ local function scanInstruments()
 				if file and val:find("!!!VSTi") then
 					local nm = val:match("^[^,]*,[^,]*,(.-)!!!VSTi")
 					if nm then
-						if file:lower():match("%.vst3$") then add(nm, "VST3", "VST3i: ") else add(nm, "VST", "VSTi: ") end
+						if file:lower():match("%.vst3$") then add(nm, "VST3", "VST3:") else add(nm, "VST", "VST:") end
 					end
 				end
 			end
@@ -141,15 +152,20 @@ local function scanInstruments()
 	if h then
 		for line in h:lines() do
 			local flags, nm = line:match("^[^=_][^=]*=(%d+)|(.+)$")
-			if flags and (tonumber(flags) or 0) % 2 == 1 then add(nm, "CLAP", "CLAPi: ") end
+			if flags and (tonumber(flags) or 0) % 2 == 1 then add(nm, "CLAP", "CLAP:") end
 		end
 		h:close()
 	end
-	-- ReaSynth (livré avec REAPER) : toujours proposé, ajouté par son nom simple
-	if not seen["reasynth"] then add("ReaSynth (Cockos)", "REAPER", "") end
-	local rs = seen["reasynth"]
-	rs.vendor, rs.kind, rs.add = TR("REAPER · gratuit", "REAPER · free"), "REAPER", "ReaSynth"
-	table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+	-- ReaSynth (livré avec REAPER) : toujours proposé ; les instruments de REAPER passent en tête
+	if not seen["reasynth"] then add("ReaSynth (Cockos)", "VST", "VST:") seen["reasynth"].reaper = true end
+	for _, e in ipairs(list) do
+		if e.reaper then e.vendor, e.kind = TR("REAPER · gratuit", "REAPER · free"), "REAPER" end
+		e.tool = isTool(e)
+	end
+	table.sort(list, function(a, b)
+		if a.reaper ~= b.reaper then return a.reaper end
+		return a.name:lower() < b.name:lower()
+	end)
 	return list
 end
 local function midiKeyboards()
@@ -220,64 +236,93 @@ local function rppCount(dir)
 	end
 	return n
 end
--- ouvre un projet dans un nouvel onglet, fait fn(), enregistre, ferme l'onglet et revient au Player
-local function inNewTab(path, fn)
-	local player = playerProj()
-	reaper.Main_OnCommand(41929, 0) -- nouvel onglet
-	if path then reaper.Main_openProject("noprompt:" .. path) end
-	local ok, res = pcall(fn)
-	reaper.Main_OnCommand(40860, 0) -- fermer l'onglet
-	if player and player ~= 0 and reaper.ValidatePtr(player, "ReaProject*") then reaper.SelectProjectInstance(player) end
-	return ok, res
-end
+-- (06/12/2026) tout se fait dans les fichiers .rpp, sans ouvrir d'onglet (plus d'écran « Initializing… »)
+local function readAll(p) local f = io.open(p, "rb") if not f then return nil end local t = f:read("*a") f:close() return t end
+local function q(name) return name:find("[%s\"]") and ('"' .. name:gsub('"', "'") .. '"') or name end
+-- région « tout le morceau » si le projet n'en a aucune ; durée = fin du dernier item
 local function ensureRegion(path, name)
-	local added = false
-	inNewTab(path, function()
-		local _, _, nRgn = reaper.CountProjectMarkers(0)
-		if nRgn == 0 then
-			local len = reaper.GetProjectLength(0)
-			if len > 0 then
-				reaper.AddProjectMarker2(0, true, 0, len, name, -1, 0)
-				reaper.Main_SaveProject(0, false)
-				added = true
-			end
+	local t = readAll(path)
+	if not t then return false end
+	local eol = t:find("\r\n", 1, true) and "\r\n" or "\n"
+	for line in t:gmatch("[^\r\n]+") do
+		if line:match("^%s*MARKER%s") and (line:match("%sR%s") or line:match("%sR$")) then return false end -- déjà des régions
+	end
+	local len, inItem, pos = 0, false, nil
+	for line in t:gmatch("[^\r\n]+") do
+		if line:match("^%s*<ITEM") then inItem, pos = true, nil
+		elseif inItem and not pos and line:match("^%s*POSITION%s") then pos = tonumber(line:match("POSITION%s+([%d%.eE%-]+)"))
+		elseif inItem and pos and line:match("^%s*LENGTH%s") then
+			local l = tonumber(line:match("LENGTH%s+([%d%.eE%-]+)")) or 0
+			if pos + l > len then len = pos + l end
+			inItem = false
 		end
-	end)
-	return added
+	end
+	if len <= 0 then return false end
+	local ins = "  MARKER 1 0 " .. q(name) .. " 1 0 1 R" .. eol .. "  MARKER 1 " .. string.format("%.6f", len) .. ' "" 1' .. eol
+	local at = t:find("\n  <PROJBAY", 1, true) or t:find("\n  <TRACK", 1, true)
+	if not at then return false end
+	t = t:sub(1, at) .. ins .. t:sub(at + 1)
+	return writeAll(path, t)
 end
+-- copie du .rpp seul (dossier partagé par plusieurs projets) : les chemins relatifs des fichiers audio
+-- deviennent absolus, l'audio reste où il est
+local function copyRppAlone(src, dest)
+	local t = readAll(src)
+	if not t then return false end
+	local dir = src:match("^(.*)\\[^\\]+$") or ""
+	t = t:gsub('(\n%s*FILE%s+)"([^"]+)"', function(pre, f)
+		if f:match("^%a:[\\/]") or f:match("^[\\/][\\/]") then return pre .. '"' .. f .. '"' end
+		return pre .. '"' .. dir .. "\\" .. f:gsub("/", "\\") .. '"'
+	end)
+	return writeAll(dest, t)
+end
+-- morceau d'exemple écrit directement : 100 BPM, 20 mesures d'accords (La m, Fa, Do, Sol) jouées par ReaSynth,
+-- régions Intro / Couplet / Refrain ; aucun fichier audio, aucun droit
+local REASYNTH = [[
+      <VST "VSTi: ReaSynth (Cockos)" reasynth.dll 0 "" 1919251321<5653547265737972656173796E746800> ""
+        eXNlcu9e7f4AAAAAAgAAAAEAAAAAAAAAAgAAAAAAAABEAAAAAAAAAAAAEAA=
+        776t3g3wrd6mm8Q7F7fROgAAAAAAAAAAAAAAAM5NAD/pZ4g9AAAAAAAAAD8AAIA/AACAPwAAAD8AAAAAAAAAAAAAAAA=
+        AAAQAAAA
+      >]]
 local function makeDemo()
 	local name = TR("Morceau exemple", "Demo song")
 	local dir = freeDir(name)
 	reaper.RecursiveCreateDirectory(dir, 0)
 	local path = dir .. "\\" .. name .. ".rpp"
-	inNewTab(nil, function()
-		reaper.SetTempoTimeSigMarker(0, -1, 0, -1, -1, 100, 4, 4, false)
-		reaper.UpdateTimeline()
-		local bar = 2.4 -- 4 temps à 100 BPM
-		reaper.InsertTrackAtIndex(0, true)
-		local tr = reaper.GetTrack(0, 0)
-		reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", TR("Accords", "Chords"), true)
-		reaper.SetMediaTrackInfo_Value(tr, "D_VOL", 0.5)
-		reaper.TrackFX_AddByName(tr, "ReaSynth", false, -1)
-		local item = reaper.CreateNewMIDIItemInProj(tr, 0, 20 * bar, false)
-		local take = item and reaper.GetActiveTake(item)
-		if take then
-			local chords = { { 57, 60, 64 }, { 53, 57, 60 }, { 48, 52, 55, 60 }, { 55, 59, 62 } } -- La m, Fa, Do, Sol
-			for b = 0, 19 do
-				local s = reaper.MIDI_GetPPQPosFromProjTime(take, b * bar)
-				local e = reaper.MIDI_GetPPQPosFromProjTime(take, (b + 1) * bar - 0.05)
-				for _, p in ipairs(chords[b % 4 + 1]) do reaper.MIDI_InsertNote(take, false, false, s, e, 0, p, 80, true) end
-			end
-			reaper.MIDI_Sort(take)
-		end
-		reaper.AddProjectMarker2(0, true, 0, 4 * bar, "Intro", -1, 0)
-		reaper.AddProjectMarker2(0, true, 4 * bar, 12 * bar, TR("Couplet", "Verse"), -1, 0)
-		reaper.AddProjectMarker2(0, true, 12 * bar, 20 * bar, TR("Refrain", "Chorus"), -1, 0)
-		reaper.Main_SaveProjectEx(0, path, 0)
-		-- Main_SaveProjectEx écrit une copie : on rouvre le fichier pour fermer l'onglet sans question d'enregistrement
-		reaper.Main_openProject("noprompt:" .. path)
-	end)
-	return reaper.file_exists(path) and path or nil, name
+	local bar = 2.4
+	local chords = { { 57, 60, 64 }, { 53, 57, 60 }, { 48, 52, 55, 60 }, { 55, 59, 62 } } -- La m, Fa, Do, Sol
+	local ev, delta = {}, 0
+	for b = 0, 19 do
+		local c = chords[b % 4 + 1]
+		for k, p in ipairs(c) do ev[#ev + 1] = string.format("        E %d 90 %02x 50", k == 1 and delta or 0, p) end
+		for k, p in ipairs(c) do ev[#ev + 1] = string.format("        E %d 80 %02x 00", k == 1 and 3760 or 0, p) end
+		delta = 80
+	end
+	ev[#ev + 1] = "        E 80 b0 7b 00"
+	local function rgn(i, a, z, n) return "  MARKER " .. i .. " " .. a .. " " .. q(n) .. " 1 0 1 R\n  MARKER " .. i .. " " .. z .. ' "" 1' end
+	local t = table.concat({
+		'<REAPER_PROJECT 0.1 "7.0" 0 0',
+		"  TEMPO 100 4 4 0",
+		rgn(1, 0, 4 * bar, "Intro"), rgn(2, 4 * bar, 12 * bar, TR("Couplet", "Verse")), rgn(3, 12 * bar, 20 * bar, TR("Refrain", "Chorus")),
+		"  <TRACK",
+		"    NAME " .. q(TR("Accords", "Chords")),
+		"    VOLPAN 0.5 0 -1 -1 1",
+		"    <FXCHAIN",
+		"      SHOW 0", "      LASTSEL 0", "      DOCKED 0", "      BYPASS 0 0 0",
+		REASYNTH,
+		"    >",
+		"    <ITEM",
+		"      POSITION 0",
+		"      LENGTH " .. (20 * bar),
+		"      <SOURCE MIDI",
+		"        HASDATA 1 960 QN",
+		table.concat(ev, "\n"),
+		"      >",
+		"    >",
+		"  >",
+		">", "" }, "\n")
+	if not writeAll(path, t) then return nil, name end
+	return path, name
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -339,10 +384,13 @@ local function pageInstruments(x, y, w, bottom)
 	-- liste
 	local shown = {}
 	local q = P.search:lower()
+	local hidden = 0
 	for _, e in ipairs(P.insts) do
-		if q == "" or e.name:lower():find(q, 1, true) or e.vendor:lower():find(q, 1, true) then shown[#shown + 1] = e end
+		if e.tool and not P.showAll then hidden = hidden + 1
+		elseif e.added then -- déjà sur le Player
+		elseif q == "" or e.name:lower():find(q, 1, true) or e.vendor:lower():find(q, 1, true) then shown[#shown + 1] = e end
 	end
-	local rowH, listH = 38, bottom - y - 10
+	local rowH, listH = 38, bottom - y - 10 - ((hidden > 0 or P.showAll) and 26 or 0)
 	local rows = math.max(1, math.floor(listH / rowH))
 	P.scroll = math.max(0, math.min(P.scroll, #shown - rows))
 	col(C.line) gfx.rect(x, y, w, rows * rowH, 0)
@@ -359,6 +407,13 @@ local function pageInstruments(x, y, w, bottom)
 		if hit(x, ry, w, rowH) then e.on = not e.on end
 	end
 	if #shown == 0 then font(14) col(C.sub) gfx.x, gfx.y = x + 12, y + 10 gfx.drawstr(TR("Aucun instrument trouvé.", "No instrument found.")) end
+	if hidden > 0 or P.showAll then
+		font(13) col(C.blue)
+		local t = P.showAll and TR("Masquer les outils (arpégiateurs, contrôleurs…)", "Hide tools (arpeggiators, controllers…)")
+			or TR("Tout afficher (" .. hidden .. " outil(s) masqué(s))", "Show all (" .. hidden .. " tool(s) hidden)")
+		gfx.x, gfx.y = x, y + rows * rowH + 6 gfx.drawstr(t)
+		if hit(x, y + rows * rowH + 2, gfx.measurestr(t) + 10, 22) then P.showAll = not P.showAll P.scroll = 0 end
+	end
 	if hot(x, y, w, rows * rowH) and gfx.mouse_wheel ~= 0 then
 		P.scroll = P.scroll - (gfx.mouse_wheel > 0 and 1 or -1) * 3 gfx.mouse_wheel = 0
 	end
@@ -369,11 +424,12 @@ local function addInstruments()
 	local chosen = {}
 	for _, e in ipairs(P.insts or {}) do if e.on then chosen[#chosen + 1] = e end end
 	if #chosen == 0 then -- rien de coché : ReaSynth
-		for _, e in ipairs(P.insts or {}) do if e.add == "ReaSynth" then chosen = { e } end end
+		if #playerInstruments() > 0 then stateSet(1) P.page = 2 return end -- déjà des instruments : on continue
+		for _, e in ipairs(P.insts or {}) do if e.name == "ReaSynth" then chosen = { e } end end
 	end
 	-- le ReaSynth posé par l'accueil (pas encore « Inst ») s'en va si on ne l'a pas choisi, ou devient « Inst ReaSynth »
 	local wantRS = false
-	for _, e in ipairs(chosen) do if e.add == "ReaSynth" then wantRS = true end end
+	for _, e in ipairs(chosen) do if e.name == "ReaSynth" then wantRS = true end end
 	for i = reaper.TrackFX_GetCount(tr) - 1, 0, -1 do
 		local _, n = reaper.TrackFX_GetFXName(tr, i, "")
 		if not n:match("^Inst ") and n:lower():find("reasynth", 1, true) then
@@ -383,7 +439,8 @@ local function addInstruments()
 	end
 	P.queue = {}
 	for _, e in ipairs(chosen) do
-		if not (e.add == "ReaSynth" and wantRS == "done") then P.queue[#P.queue + 1] = e end
+		if e.name == "ReaSynth" and wantRS == "done" then e.added, e.on = true, false
+		else P.queue[#P.queue + 1] = e end
 	end
 	P.failed = {}
 	P.busy = "add"
@@ -394,16 +451,29 @@ local function stepAdd() -- un instrument par passage : la fenêtre reste vivant
 		local tr = playerTrack()
 		local insts = playerInstruments()
 		for k, it in ipairs(insts) do reaper.TrackFX_SetEnabled(tr, it.idx, k == 1) end
+		P.busy = nil
+		if #P.failed > 0 then
+			-- refus : on reste ici, l'instrument est décoché, l'explication dit quoi faire
+			P.err = TR("REAPER n'a pas pu ouvrir : ", "REAPER could not open: ") .. table.concat(P.failed, ", ")
+				.. TR(". Essayez de l'ajouter vous-même à une piste (Insert > Virtual instrument) ; s'il ne s'ouvre pas non plus, réinstallez-le. Vous pouvez aussi continuer sans lui.",
+					". Try adding it yourself to a track (Insert > Virtual instrument); if it does not open either, reinstall it. You can also continue without it.")
+			return
+		end
 		stateSet(1)
-		P.busy, P.page = nil, 2
-		if #P.failed > 0 then P.err = TR("Non chargé : ", "Could not load: ") .. table.concat(P.failed, ", ") end
+		P.page = 2
 		return
 	end
 	P.busyText = TR("Chargement de ", "Loading ") .. e.name .. "…"
 	local tr = playerTrack()
-	local idx = reaper.TrackFX_AddByName(tr, e.add, false, -1)
-	if idx < 0 and e.add ~= e.name then idx = reaper.TrackFX_AddByName(tr, e.name, false, -1) end
+	-- plusieurs écritures du nom, de la plus précise à la plus simple (préfixes admis par REAPER : VST3:, VST:, CLAP:)
+	local idx = -1
+	for _, n in ipairs({ e.prefix .. e.full, e.prefix .. e.name, e.full, e.name }) do
+		idx = reaper.TrackFX_AddByName(tr, n, false, -1)
+		if idx >= 0 then break end
+	end
+	e.on = false
 	if idx < 0 then P.failed[#P.failed + 1] = e.name return end
+	e.added = true
 	reaper.TrackFX_SetNamedConfigParm(tr, idx, "renamed_name", "Inst " .. e.name)
 	reaper.TrackFX_Show(tr, idx, 2) -- fenêtre flottante éventuelle refermée
 end
@@ -411,8 +481,8 @@ end
 -- 2. Sons ------------------------------------------------------------------------------------
 local function pageSounds(x, y, w, bottom)
 	y = title(TR("Votre premier son pour chaque instrument", "Your first sound for each instrument"),
-		TR("Ouvrez un instrument pour y choisir un son si vous le souhaitez, puis continuez : chaque instrument devient un preset de CC, rappelé d'un toucher.",
-		   "Open an instrument to pick a sound if you wish, then continue: each instrument becomes a CC preset, recalled with one touch."), x, y, w)
+		TR("Ouvrez un instrument pour y choisir un son si vous le souhaitez, puis continuez : chaque instrument devient un preset de StageCC, rappelé d'un toucher.",
+		   "Open an instrument to pick a sound if you wish, then continue: each instrument becomes a StageCC preset, recalled with one touch."), x, y, w)
 	local tr = playerTrack()
 	local insts = playerInstruments()
 	if #insts == 0 then font(14) col(C.sub) gfx.x, gfx.y = x, y gfx.drawstr(TR("Aucun instrument sur le Player.", "No instrument on the Player.")) return end
@@ -452,8 +522,10 @@ end
 local function pageSong(x, y, w, bottom)
 	if not P.recents then P.recents = recentProjects() P.pick = (#P.recents > 0) and 1 or 0 end
 	y = title(TR("Un morceau pour commencer", "A song to start with"),
-		TR("CC en fait une copie à côté de votre Player : l'original n'est jamais modifié.",
-		   "CC copies it next to your Player: the original is never changed."), x, y, w)
+		(P.pick ~= 0) and TR("StageCC en fait une copie à côté de votre Player : l'original n'est jamais modifié.",
+		   "StageCC copies it next to your Player: the original is never changed.")
+		or TR("StageCC crée un petit morceau d'exemple à côté de votre Player, pour essayer tout de suite.",
+		   "StageCC creates a short demo song next to your Player, so you can try right away."), x, y, w)
 	local rowH = 40
 	local maxRows = math.floor((bottom - y - 50) / rowH) - 1
 	local items = {}
@@ -500,7 +572,7 @@ local function startSong()
 	else
 		-- dossier partagé par plusieurs projets : copie du projet seul (ses fichiers audio restent où ils sont)
 		reaper.RecursiveCreateDirectory(dest, 0)
-		inNewTab(r.path, function() reaper.Main_SaveProjectEx(0, P.songPath, 0) end)
+		copyRppAlone(r.path, P.songPath)
 		P.busy = "region"
 	end
 end
@@ -552,6 +624,7 @@ local function makeSetlist()
 	if not found then list[#list + 1] = { name = SETLIST, files = files } end
 	StageSets.SaveConcerts(list)
 	StageIni.Set("CC", "setlist", SETLIST)
+	StageIni.Set("CC", "setlists", "1") -- volet Setlists ouvert : la setlist et son ▶ (Concert) sont visibles
 	stateSet(4)
 	local p = playerProj()
 	if p then reaper.Main_SaveProject(p, false) end
@@ -564,8 +637,8 @@ local function pageConcert(x, y, w, bottom)
 	local cards = {
 		{ TR("Préparation", "Preparation"), TR("Votre grille de sons et vos setlists : touchez un son pour l'essayer, glissez-le dans une setlist, réglez vos morceaux.",
 			"Your grid of sounds and your setlists: touch a sound to try it, drag it into a setlist, tune your songs.") },
-		{ TR("Concert", "Concert"), TR("L'écran de scène : un toucher par morceau, le son et le morceau suivent. Tout est sombre et lisible de loin.",
-			"The stage screen: one touch per song, the sound and the song follow. Dark and readable from afar.") },
+		{ TR("Concert", "Concert"), TR("L'écran de scène : un toucher par morceau, le son et le morceau suivent. Tout est sombre et lisible de loin. Pour y aller plus tard : volet Setlists à droite de la Préparation, puis ▶ à côté de votre setlist.",
+			"The stage screen: one touch per song, the sound and the song follow. Dark and readable from afar. To get there later: Setlists panel on the right of Preparation, then ▶ next to your setlist.") },
 	}
 	for _, c in ipairs(cards) do
 		font(14) local h = 40 + 19 * math.ceil(gfx.measurestr(c[2]) / (w - 40))
@@ -615,7 +688,8 @@ local function draw()
 	end
 	if P.page == 1 then
 		local n = 0 for _, e in ipairs(P.insts or {}) do if e.on then n = n + 1 end end
-		local lab = n == 0 and TR("Continuer avec ReaSynth", "Continue with ReaSynth")
+		local have = #playerInstruments() > 0
+		local lab = n == 0 and (have and TR("Continuer", "Continue") or TR("Continuer avec ReaSynth", "Continue with ReaSynth"))
 			or (n == 1 and TR("Ajouter 1 instrument", "Add 1 instrument") or TR("Ajouter " .. n .. " instruments", "Add " .. n .. " instruments"))
 		if button(lab, x + w - 260, by, 260, 44, true) then P.err = nil addInstruments() end
 	elseif P.page == 2 then

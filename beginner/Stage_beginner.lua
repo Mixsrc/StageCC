@@ -169,8 +169,13 @@ end
 -- redémarrage : un PowerShell caché attend la fin de CE reaper.exe puis le relance ; REAPER quitte (il peut demander d'enregistrer)
 local function restartReaper()
 	local exe = reaper.GetExePath() .. "\\reaper.exe"
+	local ini = RP .. "\\reaper.ini"
 	local ps = "$p='" .. exe:gsub("'", "''") .. "';$t=Get-Date;"
 		.. "while((Get-Process reaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $p }) -and ((Get-Date)-$t).TotalMinutes -lt 10){Start-Sleep -Milliseconds 500};"
+		-- (06/12/2026) REAPER fermé : sa fenêtre principale s'ouvrira agrandie (wnd_state=1 dans [REAPER])
+		.. "$i='" .. ini:gsub("'", "''") .. "';if(Test-Path -LiteralPath $i){$x=[IO.File]::ReadAllText($i);"
+		.. "if($x -match '(?m)^wnd_state=.*$'){$x=$x -replace '(?m)^wnd_state=.*$','wnd_state=1'}else{$x=$x -replace '(?m)^\\[REAPER\\]\\r?$',\"[REAPER]`r`nwnd_state=1\"};"
+		.. "[IO.File]::WriteAllText($i,$x)};"
 		.. "if(-not (Get-Process reaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $p })){Start-Process -FilePath $p}"
 	reaper.RecursiveCreateDirectory(TMP, 0)
 	writeAll(TMP .. "\\restart.ps1", ps)
@@ -184,13 +189,15 @@ end
 -- (le rapport est modal : le script est suspendu tant qu'il est ouvert, d'où ce gardien hors de REAPER).
 -- Un rapport d'erreur n'est jamais caché : il est remis au premier plan. Résultat dans QUIET : « ok » ou « err:<texte> ».
 local QUIET = TMP .. "\\reapack-quiet.txt"
+local QUIET_READY = TMP .. "\\reapack-quiet.ready"
 local function quietReaPack()
 	local exe = reaper.GetExePath() .. "\\reaper.exe"
 	reaper.RecursiveCreateDirectory(TMP, 0)
-	os.remove(QUIET)
+	os.remove(QUIET) os.remove(QUIET_READY)
 	local ps = [[
 $exe = ']] .. exe:gsub("'", "''") .. [['
 $out = ']] .. QUIET:gsub("'", "''") .. [['
+$ready = ']] .. QUIET_READY:gsub("'", "''") .. [['
 Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public class SbW {
@@ -206,6 +213,7 @@ public class SbW {
   public static string Text(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
 }
 "@
+Set-Content -LiteralPath $ready -Value 'ready' -Encoding UTF8
 $t0 = Get-Date
 while (((Get-Date) - $t0).TotalSeconds -lt 180) {
   $ids = @(Get-Process reaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object { [uint32]$_.Id })
@@ -315,9 +323,9 @@ local function allSteps()
 		reaper.JS_Window_Find and TR("StageCC est téléchargé depuis GitHub et installé par ReaPack, le gestionnaire d'extensions de REAPER. Cela prend environ une minute : ne touchez à rien.",
 			"StageCC is downloaded from GitHub and installed by ReaPack, REAPER's extension manager. It takes about a minute: don't touch anything.")
 			or TR("ReaPack installe StageCC. Quand sa fenêtre en anglais « All done! » s'affiche, cliquez OK.", "ReaPack installs StageCC. When its \"All done!\" window appears, click OK."))
-	step(TR("Ouvrir CC", "Open CC"), TR("Tout est prêt : CC s'ouvre dans un instant.", "All set: CC opens in a moment."),
-		TR("StageCC est installé : CC, le centre de commande, s'ouvre. Plus tard, vous le retrouverez dans Actions > Show action list, « Stage-Live ».",
-		   "StageCC is installed: CC, the command center, opens. Later on, find it in Actions > Show action list, \"Stage-Live\"."))
+	step(TR("Ouvrir StageCC", "Open StageCC"), TR("Tout est prêt : StageCC s'ouvre dans un instant.", "All set: StageCC opens in a moment."),
+		TR("StageCC est installé : son centre de commande s'ouvre. Plus tard, vous le retrouverez dans Actions > Show action list, « Stage-Live ».",
+		   "StageCC is installed: its command center opens. Later on, find it in Actions > Show action list, \"Stage-Live\"."))
 end
 local function setupInstall() S.mode = "install" allSteps() S.cur = 1 end
 local function setupGuide() S.mode = "guide" allSteps() S.cur = 5 end
@@ -333,6 +341,7 @@ local function stageInstalled() return exists(RP .. "\\Scripts\\StageCC\\Stage-L
 
 
 local syncAsked, t0 = false, reaper.time_precise()
+local quietAsked = nil
 local MIN_STEP = 3 -- s : une étape reste affichée au moins ce temps, pour qu'on puisse la lire
 local RESTART_DELAY = 8 -- s : compte à rebours avant le redémarrage (étape 4)
 local DONE_SHOW = 5 -- s : la fin (étape 6 cochée, « Terminé ») reste affichée avant l'ouverture de CC
@@ -378,8 +387,11 @@ local function tick()
 		if not allLoaded() then S.err = TR("Une extension n'est pas chargée. Relancez Stage_beginner.", "An extension is not loaded. Run Stage_beginner again.") return end
 		if S.cur == 5 then
 			if stageInstalled() then S.cur = 6 S.wait = reaper.time_precise() return end
-			if not syncAsked and reaper.time_precise() - t0 > 1.5 then -- le guide est affiché : on lance l'installation
-				if reaper.JS_Window_Find then quietReaPack() end -- (06/12/2026) fenêtres de ReaPack masquées
+			-- (06/12/2026) le gardien caché démarre d'abord ; la synchronisation attend qu'il soit prêt (10 s au plus),
+			-- sinon la fenêtre de ReaPack resterait visible le temps que PowerShell se lance
+			if not quietAsked and reaper.JS_Window_Find then quietReaPack() quietAsked = reaper.time_precise() end
+			local quietOk = not reaper.JS_Window_Find or exists(QUIET_READY) or (quietAsked and reaper.time_precise() - quietAsked > 10)
+			if not syncAsked and quietOk and reaper.time_precise() - t0 > 1.5 then -- le guide est affiché : on lance l'installation
 				if reaper.ReaPack_AddSetRepository then
 					reaper.ReaPack_AddSetRepository(REPO_NAME, INDEX_URL, true, 1)
 					if reaper.ReaPack_ProcessQueue then reaper.ReaPack_ProcessQueue(false) end
@@ -486,6 +498,8 @@ end
 ---------------------------------------------------------------------------------------------------
 if reaper.GetToggleCommandState(40605) == 1 then reaper.Main_OnCommand(40605, 0) end -- Actions : liste des actions (fermée)
 if allLoaded() then setupGuide() else setupInstall() end
+-- (06/12/2026) REAPER agrandi (le réglage écrit au redémarrage le fait aussi ; ici, dès que js est là)
+if reaper.JS_Window_Show then reaper.JS_Window_Show(reaper.GetMainHwnd(), "SHOWMAXIMIZED") end
 local _, _, sw, sh = reaper.my_getViewport(0, 0, 0, 0, 0, 0, 0, 0, true)
 gfx.init(TITLE, W, H, 0, math.floor((sw - W) / 2), math.floor((sh - H) / 3))
 local hwnd, lastFront = nil, 0

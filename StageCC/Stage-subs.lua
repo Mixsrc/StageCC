@@ -11759,7 +11759,7 @@ function ShowLive()
 				"REAPER has no sound: the audio device could not be opened.\n\n"
 				.. "Choose your audio interface in REAPER's preferences, Audio > Device "
 				.. "(ASIO if you have an audio interface, otherwise DirectSound).\n\nOpen the preferences now?"),
-				TR("CC - carte son", "CC - audio device"), 4) == 6 then
+				TR("StageCC - carte son", "StageCC - audio device"), 4) == 6 then
 				reaper.Main_OnCommand(40016, 0) -- Options : Preferences
 			end
 		end
@@ -11832,7 +11832,7 @@ function ShowLive()
 			reaper.SetExtState(WIN, "FirstStepsAsked", "1", false)
 			local n = 0 for _ in fs:gmatch("%d") do n = n + 1 end
 			local r = reaper.ShowMessageBox(TR("Premiers pas : " .. n .. " étape(s) sur 4 faites.\n\nReprendre maintenant ?\n(Non : plus tard ; Annuler : ne plus proposer)",
-				"First steps: " .. n .. " of 4 step(s) done.\n\nResume now?\n(No: later; Cancel: never ask again)"), "CC", 3)
+				"First steps: " .. n .. " of 4 step(s) done.\n\nResume now?\n(No: later; Cancel: never ask again)"), "StageCC", 3)
 			if r == 6 then
 				reaper.SelectProjectInstance(PlayerProj)
 				StagePremiersPas = { onDone = function() return ShowLive() end }
