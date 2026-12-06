@@ -1,0 +1,424 @@
+-- Stage_beginner.lua (06/12/2026)
+-- Installation de StageCC pour un nouvel utilisateur de REAPER, depuis REAPER lui-même.
+-- Script indépendant de StageCC : il n'en fait pas partie et StageCC ne le connaît pas.
+--
+-- 1er lancement (Actions > Show action list > New action > Load ReaScript…, puis Run) :
+--   ReaPack, SWS et js_ReaScriptAPI sont téléchargés (curl de Windows, en tâche de fond) et posés dans UserPlugins ;
+--   le dépôt StageCC est ajouté à ReaPack (installation automatique de ses paquets) ;
+--   REAPER redémarre tout seul (les extensions ne se chargent qu'au démarrage).
+-- 2e lancement (automatique au redémarrage, une seule fois) : le guide vérifie que tout est en place et ouvre CC.
+
+local INDEX_URL = "https://github.com/Mixsrc/StageCC/raw/main/index.xml" -- dépôt public StageCC
+local REPO_NAME = "StageCC"
+
+local RP = reaper.GetResourcePath()
+local UP = RP .. "\\UserPlugins"
+local SELF = debug.getinfo(1, "S").source:match("^@?(.+)$")
+local TMP = (os.getenv("TEMP") or RP) .. "\\Stage_beginner"
+local TITLE = "StageCC - installation"
+
+-- extensions à poser (Windows 64 bits) ; « have » : déjà chargée dans ce REAPER
+local EXT = {
+	{ id = "reapack", label = "ReaPack", file = "reaper_reapack-x64.dll", size = 2719232,
+	  url = "https://codeberg.org/cfillion/reapack/releases/download/v1.2.6/reaper_reapack-x64.dll",
+	  have = function() return reaper.ReaPack_BrowsePackages ~= nil end },
+	{ id = "sws", label = "SWS", file = "reaper_sws-x64.dll", size = 4000000,
+	  url = "https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-x64.dll",
+	  have = function() return reaper.CF_GetSWSVersion ~= nil end },
+	{ id = "js", label = "js_ReaScriptAPI", file = "reaper_js_ReaScriptAPI64.dll", size = 1000000,
+	  url = "https://github.com/juliansader/ReaExtensions/raw/master/js_ReaScriptAPI/v1.310/reaper_js_ReaScriptAPI64.dll",
+	  have = function() return reaper.JS_Window_Find ~= nil end },
+}
+-- dépôts par défaut de ReaPack (gardés si on doit créer reapack.ini avant le premier démarrage de ReaPack)
+local DEFAULT_REMOTES = {
+	"ReaPack|https://reapack.com/index.xml|1|2",
+	"ReaTeam Scripts|https://github.com/ReaTeam/ReaScripts/raw/master/index.xml|1|2",
+	"ReaTeam JSFX|https://github.com/ReaTeam/JSFX/raw/master/index.xml|1|2",
+	"ReaTeam Themes|https://github.com/ReaTeam/Themes/raw/master/index.xml|1|2",
+	"ReaTeam LangPacks|https://github.com/ReaTeam/LangPacks/raw/master/index.xml|1|2",
+	"ReaTeam Extensions|https://github.com/ReaTeam/Extensions/raw/master/index.xml|1|2",
+	"MPL Scripts|https://github.com/MichaelPilyavskiy/ReaScripts/raw/master/index.xml|1|2",
+	"X-Raym Scripts|https://github.com/X-Raym/REAPER-ReaScripts/raw/master/index.xml|1|2",
+}
+
+---------------------------------------------------------------------------------------------------
+-- Fichiers
+---------------------------------------------------------------------------------------------------
+local function exists(p) local f = io.open(p, "rb") if f then f:close() return true end return false end
+local function fsize(p)
+	local f = io.open(p, "rb") if not f then return 0 end
+	local n = f:seek("end") f:close() return n or 0
+end
+local function readAll(p) local f = io.open(p, "rb") if not f then return nil end local s = f:read("*a") f:close() return s end
+local function writeAll(p, s) local f = io.open(p, "wb") if not f then return false end f:write(s) f:close() return true end
+
+-- lance un .bat sans fenêtre (petit .vbs)
+local function runHidden(bat)
+	local vbs = bat .. ".vbs"
+	writeAll(vbs, 'CreateObject("WScript.Shell").Run """' .. bat .. '""", 0, False\r\n')
+	reaper.ExecProcess('wscript.exe //nologo "' .. vbs .. '"', -2)
+end
+
+-- téléchargement en tâche de fond : renvoie une table que poll() fait avancer
+local function startDownload(e)
+	reaper.RecursiveCreateDirectory(TMP, 0)
+	local tmp, done, err = TMP .. "\\" .. e.file .. ".part", TMP .. "\\" .. e.id .. ".done", TMP .. "\\" .. e.id .. ".err"
+	os.remove(tmp) os.remove(done) os.remove(err)
+	local bat = TMP .. "\\" .. e.id .. ".bat"
+	writeAll(bat, "@echo off\r\nchcp 65001 >nul\r\n"
+		.. '"%SystemRoot%\\System32\\curl.exe" -L -f -s -S --retry 2 -o "' .. tmp .. '" "' .. e.url .. '" 2> "' .. err .. '"\r\n'
+		.. 'if errorlevel 1 (echo ko> "' .. done .. '") else (echo ok> "' .. done .. '")\r\n')
+	runHidden(bat)
+	return { e = e, tmp = tmp, done = done, err = err, t0 = reaper.time_precise() }
+end
+-- nil = en cours ; true = fini ; false, message = échec
+local function pollDownload(d)
+	local s = readAll(d.done)
+	if not s then
+		if reaper.time_precise() - d.t0 > 180 then return false, "Délai dépassé (3 min) : vérifiez la connexion à Internet." end
+		return nil
+	end
+	if not s:find("ok") then
+		local msg = (readAll(d.err) or ""):gsub("%s+$", "")
+		return false, "Téléchargement impossible" .. (msg ~= "" and (" : " .. msg) or ".")
+	end
+	if fsize(d.tmp) < 100000 then return false, "Fichier reçu incomplet." end
+	local dest = UP .. "\\" .. d.e.file
+	os.remove(dest) -- (extension pas encore chargée : le fichier n'est pas verrouillé)
+	local ok = os.rename(d.tmp, dest)
+	if not ok then return false, "Impossible d'écrire dans " .. UP end
+	return true
+end
+
+-- dépôt StageCC : par ReaPack s'il tourne déjà, sinon dans reapack.ini (lu par ReaPack à son premier démarrage)
+local function addRepository()
+	if reaper.ReaPack_AddSetRepository then
+		local ok, err = reaper.ReaPack_AddSetRepository(REPO_NAME, INDEX_URL, true, 0)
+		if not ok then return false, err end
+		if reaper.ReaPack_ProcessQueue then reaper.ReaPack_ProcessQueue(true) end
+		return true
+	end
+	local ini = RP .. "\\reapack.ini"
+	local line = REPO_NAME .. "|" .. INDEX_URL .. "|1|0" -- installation automatique : lancée par le guide (sinon le rapport de ReaPack passe avant le guide)
+	local txt = readAll(ini)
+	if not txt then
+		local t = { "[general]", "version=4", "[remotes]" }
+		for i, r in ipairs(DEFAULT_REMOTES) do t[#t + 1] = "remote" .. (i - 1) .. "=" .. r end
+		t[#t + 1] = "remote" .. #DEFAULT_REMOTES .. "=" .. line
+		t[#t + 1] = "size=" .. (#DEFAULT_REMOTES + 1)
+		local ok = writeAll(ini, table.concat(t, "\r\n") .. "\r\n")
+		return ok, (not ok) and "écriture de reapack.ini impossible" or nil
+	end
+	-- reapack.ini existe : dépôt remplacé s'il y est déjà, sinon ajouté en fin de [remotes]
+	local out, inRem, size, found = {}, false, 0, false
+	for l in (txt .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+		local sec = l:match("^%[(.-)%]")
+		if sec then
+			if inRem and not found then out[#out + 1] = "remote" .. size .. "=" .. line size = size + 1 found = true end
+			inRem = (sec == "remotes")
+			out[#out + 1] = l
+		elseif inRem and l:match("^size=") then
+			-- recalculée plus bas
+		elseif inRem then
+			local k, v = l:match("^remote(%d+)=(.*)$")
+			if k then
+				if v:match("^([^|]*)") == REPO_NAME then v = line found = true end
+				out[#out + 1] = "remote" .. k .. "=" .. v
+				size = math.max(size, tonumber(k) + 1)
+			elseif l ~= "" then out[#out + 1] = l end
+		else
+			out[#out + 1] = l
+		end
+	end
+	while out[#out] == "" do table.remove(out) end
+	if not found then
+		if not inRem then out[#out + 1] = "[remotes]" end
+		out[#out + 1] = "remote" .. size .. "=" .. line size = size + 1
+	end
+	-- « size= » remis dans la section [remotes]
+	local res, inR = {}, false
+	for _, l in ipairs(out) do
+		local sec = l:match("^%[(.-)%]")
+		if sec and inR then res[#res + 1] = "size=" .. size inR = false end
+		res[#res + 1] = l
+		if sec == "remotes" then inR = true end
+	end
+	if inR then res[#res + 1] = "size=" .. size end
+	local ok = writeAll(ini, table.concat(res, "\r\n") .. "\r\n")
+	return ok, (not ok) and "écriture de reapack.ini impossible" or nil
+end
+
+-- le guide se relance tout seul au prochain démarrage (une fois) : Scripts\__startup.lua créé seulement s'il n'existe pas
+local function armStartup()
+	local p = RP .. "\\Scripts\\__startup.lua"
+	if exists(p) then return false end
+	return writeAll(p, "-- créé par Stage_beginner : relance le guide une seule fois, puis s'efface\r\n"
+		.. "os.remove(debug.getinfo(1, 'S').source:match('^@?(.+)$'))\r\n"
+		.. "if reaper.file_exists([[" .. SELF .. "]]) then dofile([[" .. SELF .. "]]) end\r\n")
+end
+
+-- redémarrage : un PowerShell caché attend la fin de CE reaper.exe puis le relance ; REAPER quitte (il peut demander d'enregistrer)
+local function restartReaper()
+	local exe = reaper.GetExePath() .. "\\reaper.exe"
+	local ps = "$p='" .. exe:gsub("'", "''") .. "';$t=Get-Date;"
+		.. "while((Get-Process reaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $p }) -and ((Get-Date)-$t).TotalMinutes -lt 10){Start-Sleep -Milliseconds 500};"
+		.. "if(-not (Get-Process reaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $p })){Start-Process -FilePath $p}"
+	reaper.RecursiveCreateDirectory(TMP, 0)
+	writeAll(TMP .. "\\restart.ps1", ps)
+	writeAll(TMP .. "\\restart.bat", '@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' .. TMP .. '\\restart.ps1"\r\n')
+	runHidden(TMP .. "\\restart.bat")
+	reaper.Main_OnCommand(40004, 0) -- Fichier : Quitter REAPER
+end
+
+---------------------------------------------------------------------------------------------------
+-- Fenêtre (Material Design, bleu, sans barre du haut ni du bas)
+---------------------------------------------------------------------------------------------------
+local W, H = 560, 600
+local C = { bg = { 1, 1, 1 }, text = { .12, .12, .12 }, sub = { .42, .42, .42 }, muted = { .66, .66, .66 },
+	blue = { 0x18 / 255, 0x5F / 255, 0xA5 / 255 }, track = { .92, .93, .95 }, info = { .90, .94, .98 },
+	box = { .97, .97, .97 }, line = { .88, .88, .88 }, red = { .70, .18, .18 }, redbg = { .99, .92, .92 } }
+local function col(c, a) gfx.set(c[1], c[2], c[3], a or 1) end
+local function font(sz, bold) gfx.setfont(1, "Segoe UI", sz, bold and string.byte("b") or 0) end
+local function rrect(x, y, w, h, r, fill)
+	if gfx.roundrect and not fill then gfx.roundrect(x, y, w, h, r, 1) return end
+	gfx.rect(x + r, y, w - 2 * r, h, 1) gfx.rect(x, y + r, w, h - 2 * r, 1)
+	for _, c in ipairs({ { x + r, y + r }, { x + w - r - 1, y + r }, { x + r, y + h - r - 1 }, { x + w - r - 1, y + h - r - 1 } }) do
+		gfx.circle(c[1], c[2], r, 1, 1)
+	end
+end
+local function wrap(text, x, y, w, lh)
+	local line = ""
+	for word in text:gmatch("%S+") do
+		local t = line == "" and word or (line .. " " .. word)
+		if gfx.measurestr(t) > w and line ~= "" then gfx.x, gfx.y = x, y gfx.drawstr(line) y = y + lh line = word
+		else line = t end
+	end
+	if line ~= "" then gfx.x, gfx.y = x, y gfx.drawstr(line) y = y + lh end
+	return y
+end
+local function icon(kind, cx, cy, t)
+	if kind == "done" then
+		col(C.blue) gfx.circle(cx, cy, 9, 1, 1) col(C.bg)
+		gfx.line(cx - 4, cy, cx - 1, cy + 3) gfx.line(cx - 1, cy + 3, cx + 4, cy - 3)
+		gfx.line(cx - 4, cy + 1, cx - 1, cy + 4) gfx.line(cx - 1, cy + 4, cx + 4, cy - 2)
+	elseif kind == "run" then
+		col(C.track) gfx.circle(cx, cy, 9, 0, 1) gfx.circle(cx, cy, 8, 0, 1)
+		col(C.blue) local a = t * 6
+		gfx.arc(cx, cy, 9, a, a + 1.8, 1) gfx.arc(cx, cy, 8, a, a + 1.8, 1)
+	elseif kind == "err" then
+		col(C.red) gfx.circle(cx, cy, 9, 1, 1) col(C.bg) gfx.line(cx - 3, cy - 3, cx + 3, cy + 3) gfx.line(cx + 3, cy - 3, cx - 3, cy + 3)
+	else
+		col(C.muted) gfx.circle(cx, cy, 9, 0, 1)
+	end
+end
+local mouseWas = 0
+local function button(label, x, y, w, h, primary)
+	local hot = gfx.mouse_x >= x and gfx.mouse_x < x + w and gfx.mouse_y >= y and gfx.mouse_y < y + h
+	if primary then col(C.blue, hot and .85 or 1) rrect(x, y, w, h, 6, true) col(C.bg)
+	else col(C.line) gfx.rect(x, y, w, h, 0) col(C.blue) end
+	font(15, true) local sw, sh = gfx.measurestr(label)
+	gfx.x, gfx.y = x + (w - sw) / 2, y + (h - sh) / 2 gfx.drawstr(label)
+	return hot and (gfx.mouse_cap & 1) == 0 and (mouseWas & 1) == 1
+end
+
+---------------------------------------------------------------------------------------------------
+-- Étapes
+---------------------------------------------------------------------------------------------------
+local S = { steps = {}, cur = 1, err = nil, dl = nil, extIdx = 1, frac = 0, mode = nil, finished = false, closeNow = false }
+local function step(title, doneText, tip) S.steps[#S.steps + 1] = { title = title, done = doneText, tip = tip } end
+
+local function allLoaded() for _, e in ipairs(EXT) do if not e.have() then return false end end return true end
+
+-- (06/12/2026) une seule progression, du début à la fin : les 6 étapes sont les mêmes avant et après le redémarrage
+local function allSteps()
+	step("Vérifier REAPER", "REAPER " .. reaper.GetAppVersion() .. ", dossier trouvé.",
+		"Stage_beginner installe tout dans le dossier de ce REAPER, sans rien changer ailleurs sur l'ordinateur.")
+	step("Installer ReaPack, SWS et js_ReaScriptAPI", "Extensions posées dans UserPlugins.",
+		"ReaPack est le gestionnaire d'extensions de REAPER : il installera StageCC puis le tiendra à jour. SWS et js_ReaScriptAPI sont deux extensions dont StageCC a besoin.")
+	step("Ajouter le dépôt StageCC", "Ajouté aux dépôts de ReaPack.",
+		"Le dépôt StageCC est ajouté à ReaPack, sans toucher à vos autres dépôts.")
+	step("Redémarrer REAPER", "REAPER a redémarré.",
+		"REAPER ne charge ses extensions qu'au démarrage : il va se fermer puis se rouvrir tout seul, et cette fenêtre reviendra. Ne touchez à rien. Ensuite, ReaPack affichera une fenêtre en anglais « All done! » : cliquez OK.")
+	step("Installer StageCC", "StageCC est installé (Scripts\\StageCC).",
+		"ReaPack installe StageCC. Quand sa fenêtre en anglais « All done! » s'affiche, cliquez OK.")
+	step("Ouvrir CC", "Tout est prêt : CC s'ouvre dans un instant.",
+		"StageCC est installé : CC, le centre de commande, s'ouvre. Plus tard, vous le retrouverez dans Actions > Show action list, « Stage-Live ».")
+end
+local function setupInstall() S.mode = "install" allSteps() S.cur = 1 end
+local function setupGuide() S.mode = "guide" allSteps() S.cur = 5 end
+
+local function ownedByReaPack(file)
+	if not reaper.ReaPack_GetOwner then return false end
+	local e = reaper.ReaPack_GetOwner(UP .. "\\" .. file, "")
+	if e then if reaper.ReaPack_FreeEntry then reaper.ReaPack_FreeEntry(e) end return true end
+	return false
+end
+local function extTracked() return ownedByReaPack("reaper_sws-x64.dll") and ownedByReaPack("reaper_js_ReaScriptAPI64.dll") end
+local function stageInstalled() return exists(RP .. "\\Scripts\\StageCC\\Stage-Live.lua") end
+
+
+local syncAsked, t0 = false, reaper.time_precise()
+local MIN_STEP = 3 -- s : une étape reste affichée au moins ce temps, pour qu'on puisse la lire
+local RESTART_DELAY = 8 -- s : compte à rebours avant le redémarrage (étape 4)
+local DONE_SHOW = 5 -- s : la fin (étape 6 cochée, « Terminé ») reste affichée avant l'ouverture de CC
+local shownCur, shownAt = 0, 0
+local function tick()
+	if S.err or S.finished then return end
+	if S.cur ~= shownCur then shownCur, shownAt = S.cur, reaper.time_precise() end
+	if S.cur ~= 4 and reaper.time_precise() - shownAt < MIN_STEP then return end -- (étape 4 : son propre compte à rebours)
+	local st = S.steps[S.cur]
+	if S.mode == "install" then
+		if S.cur == 1 then
+			if not reaper.GetOS():match("Win") or not reaper.GetOS():match("64") then
+				S.err = "Stage_beginner ne fonctionne pour l'instant que sous Windows 64 bits." return
+			end
+			reaper.RecursiveCreateDirectory(UP, 0)
+			S.cur = 2
+		elseif S.cur == 2 then
+			local e = EXT[S.extIdx]
+			if not e then S.cur = 3 return end
+			if e.have() or exists(UP .. "\\" .. e.file) then S.extIdx = S.extIdx + 1 return end
+			if not S.dl then S.dl = startDownload(e) S.label = "Téléchargement de " .. e.label .. "…" end
+			S.frac = math.min(.95, fsize(S.dl.tmp) / e.size)
+			local r, msg = pollDownload(S.dl)
+			if r == nil then return end
+			S.dl = nil
+			if not r then S.err = e.label .. " : " .. msg return end
+			S.extIdx = S.extIdx + 1
+		elseif S.cur == 3 then
+			local ok, msg = addRepository()
+			if not ok then S.err = "Dépôt StageCC : " .. tostring(msg) return end
+			S.cur = 4 S.wait = reaper.time_precise()
+		elseif S.cur == 4 then
+			-- (06/12/2026) 8 s : le temps de lire que REAPER va se fermer et se rouvrir tout seul
+			S.label = "REAPER se ferme et se rouvre tout seul dans " .. math.max(1, math.ceil(RESTART_DELAY - (reaper.time_precise() - S.wait))) .. " s…"
+			if reaper.time_precise() - S.wait > RESTART_DELAY then
+				S.armed = armStartup()
+				S.finished = true
+				os.remove(TMP .. "\\restart.ps1")
+				restartReaper()
+			end
+		end
+	else
+		if not allLoaded() then S.err = "Une extension n'est pas chargée. Relancez Stage_beginner." return end
+		if S.cur == 5 then
+			if stageInstalled() then S.cur = 6 S.wait = reaper.time_precise() return end
+			if not syncAsked and reaper.time_precise() - t0 > 1.5 then -- le guide est affiché : on lance l'installation
+				if reaper.ReaPack_AddSetRepository then
+					reaper.ReaPack_AddSetRepository(REPO_NAME, INDEX_URL, true, 1)
+					if reaper.ReaPack_ProcessQueue then reaper.ReaPack_ProcessQueue(false) end
+				end
+				local id = reaper.NamedCommandLookup("_REAPACK_SYNC")
+				if id and id > 0 then reaper.Main_OnCommand(id, 0) end
+				syncAsked = true
+			end
+			if reaper.time_precise() - t0 > 120 then
+				S.err = "StageCC n'a pas été installé. Ouvrez Extensions > ReaPack > Browse packages et installez « StageCC »." return
+			end
+		elseif S.cur == 6 then
+			-- CC ne s'ouvre qu'une fois les fenêtres de ReaPack fermées (liste fermée par le guide ; rapport et avis : OK)
+			if reaperDialogsOpen() then S.wait = reaper.time_precise() return end
+			-- (06/12/2026) tout coché et « Terminé » pendant DONE_SHOW s, puis CC s'ouvre et cette fenêtre se ferme
+			if reaper.time_precise() - S.wait > 1 then S.finished = true S.doneAt = reaper.time_precise() end
+		end
+	end
+end
+
+-- fenêtres de ReaPack encore ouvertes ? la liste « Browse packages » est fermée d'office, les autres attendent un OK
+function reaperDialogsOpen()
+	if not reaper.JS_Window_Find then return false end
+	local b = reaper.JS_Window_Find("Browse packages", true)
+	if b then reaper.JS_WindowMessage_Post(b, "WM_CLOSE", 0, 0, 0, 0) return true end
+	for _, t in ipairs({ "ReaPack Notice", "ReaPack Report", "Transaction report", "ReaPack" }) do
+		if reaper.JS_Window_Find(t, true) then return true end
+	end
+	return false
+end
+local function openCC()
+	local path = RP .. "\\Scripts\\StageCC\\Stage-Live.lua"
+	local id = reaper.AddRemoveReaScript(true, 0, path, true)
+	if id and id > 0 then reaper.Main_OnCommand(id, 0) end
+end
+
+---------------------------------------------------------------------------------------------------
+-- Dessin
+---------------------------------------------------------------------------------------------------
+local function draw()
+	local t = reaper.time_precise()
+	col(C.bg) gfx.rect(0, 0, gfx.w, gfx.h, 1)
+	local x, y, w = 20, 18, gfx.w - 40
+	-- dossier de REAPER
+	col(C.box) rrect(x, y, w, 52, 8, true) col(C.line) gfx.roundrect(x, y, w, 52, 8, 1)
+	font(13) col(C.sub) gfx.x, gfx.y = x + 14, y + 8 gfx.drawstr("Installation de StageCC  ·  étape " .. math.min(S.cur, #S.steps) .. " sur " .. #S.steps)
+	font(15) col(C.text) gfx.x, gfx.y = x + 14, y + 27
+	local rp = RP if gfx.measurestr(rp) > w - 28 then rp = "…" .. rp:sub(-60) end
+	gfx.drawstr(rp)
+	y = y + 70
+	-- étapes
+	for i, s in ipairs(S.steps) do
+		local kind = (S.err and i == S.cur) and "err" or ((i < S.cur or (S.finished and i == S.cur)) and "done" or (i == S.cur and "run" or "todo"))
+		icon(kind, x + 10, y + 10, t)
+		font(16, kind == "run") col(i > S.cur and C.muted or C.text)
+		gfx.x, gfx.y = x + 32, y gfx.drawstr(s.title)
+		if kind ~= "todo" then
+			font(13) col(C.sub) gfx.x, gfx.y = x + 32, y + 20
+			gfx.drawstr(kind == "run" and (S.label and (S.cur == 2 or S.cur == 4) and S.mode == "install" and S.label or "En cours…") or (kind == "err" and "Échec" or s.done))
+		end
+		y = y + 44
+	end
+	-- progression
+	local n = #S.steps
+	local p = ((S.cur - 1) + ((S.mode == "install" and S.cur == 2) and ((S.extIdx - 1 + S.frac) / #EXT) or 0)) / n
+	if S.finished then p = 1 end
+	y = y + 6
+	font(13) col(C.sub) gfx.x, gfx.y = x, y gfx.drawstr(S.err and "Interrompu" or (S.finished and "Terminé" or S.steps[S.cur].title .. "…"))
+	local pct = math.floor(p * 100 + .5) .. " %"
+	gfx.x, gfx.y = x + w - gfx.measurestr(pct), y gfx.drawstr(pct)
+	y = y + 22
+	col(C.track) rrect(x, y, w, 8, 4, true)
+	if p > 0 then col(S.err and C.red or C.blue) rrect(x, y, math.max(8, w * p), 8, 4, true) end
+	y = y + 22
+	-- encadré d'explication (ou d'erreur)
+	local msg = S.err or S.steps[math.min(S.cur, n)].tip
+	font(14)
+	local bh = 16 + 20 * math.max(2, math.ceil(gfx.measurestr(msg) / (w - 50)))
+	col(S.err and C.redbg or C.info) rrect(x, y, w, bh, 8, true)
+	col(S.err and C.red or C.blue) gfx.circle(x + 18, y + 18, 7, 0, 1) gfx.x, gfx.y = x + 16, y + 11 font(12, true) gfx.drawstr(S.err and "!" or "i")
+	font(14) wrap(msg, x + 36, y + 9, w - 50, 20)
+	y = y + bh + 14
+	-- bouton : seulement en cas d'erreur ou à la fin du guide (pas de fermeture pendant l'installation)
+	if S.err then
+		if button("Fermer", x + w - 120, y, 120, 34, false) then S.closeNow = true end
+	end
+	if S.doneAt and reaper.time_precise() - S.doneAt > DONE_SHOW then S.doneAt = nil S.openNow = true end
+	if S.openNow then S.openNow = false openCC() S.closeNow = true end
+	mouseWas = gfx.mouse_cap
+end
+
+---------------------------------------------------------------------------------------------------
+if reaper.GetToggleCommandState(40605) == 1 then reaper.Main_OnCommand(40605, 0) end -- Actions : liste des actions (fermée)
+if allLoaded() then setupGuide() else setupInstall() end
+local _, _, sw, sh = reaper.my_getViewport(0, 0, 0, 0, 0, 0, 0, 0, true)
+gfx.init(TITLE, W, H, 0, math.floor((sw - W) / 2), math.floor((sh - H) / 3))
+local hwnd, lastFront = nil, 0
+local function keepInFront()
+	if not reaper.JS_Window_Find then return end
+	local now = reaper.time_precise()
+	if now - lastFront < 1 then return end
+	lastFront = now
+	local a = reaper.JS_Window_Find("Actions", true) -- liste des actions (REAPER la rouvre au démarrage)
+	if a then reaper.JS_WindowMessage_Post(a, "WM_CLOSE", 0, 0, 0, 0) end
+	hwnd = hwnd or reaper.JS_Window_Find(TITLE, true)
+	-- ramenée devant, sauf pendant une fenêtre de ReaPack (le rapport « All done! » doit rester cliquable)
+	if hwnd and not reaperDialogsOpen() then reaper.JS_Window_SetZOrder(hwnd, "TOP") end
+end
+local function loop()
+	keepInFront()
+	tick()
+	draw()
+	gfx.update()
+	local c = gfx.getchar()
+	if S.closeNow or c < 0 then gfx.quit() return end
+	reaper.defer(loop)
+end
+loop()
